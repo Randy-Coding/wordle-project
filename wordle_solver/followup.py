@@ -37,26 +37,34 @@ def main():
     parser.add_argument('--source', type=Path, default=Path('output/main'))
     parser.add_argument('--output', type=Path, default=Path('output/followup_100'))
     parser.add_argument('--workers', type=positive, default=6)
-    parser.add_argument('--budgets', type=positive, nargs='+', default=[3, 4, 6])
+    parser.add_argument('--mode', choices=['budgets', 'lengths'], default='budgets',
+                        help='Original five-letter budget sweep, or 4/6/8-letter rerun at six guesses')
+    parser.add_argument('--budgets', type=positive, nargs='+', default=None)
     parser.add_argument('--rollouts', type=positive, default=100)
     args = parser.parse_args()
     original = json.loads((args.source/'manifest.json').read_text(encoding='utf-8'))
     specs = {}
     source_map = {}
-    if max(args.budgets) > 6:
+    budgets = args.budgets if args.budgets is not None else ([6] if args.mode == 'lengths' else [3, 4, 6])
+    if args.mode == 'lengths' and budgets != [6]:
+        parser.error('Length mode preserves the six-guess conditions; omit --budgets')
+    if max(budgets) > 6:
         parser.error('This follow-up reuses six-guess entropy traces: budgets must be <= 6')
-    for size in (2315, 12972):
-        source_key = f'L5_N{size}_B6'
+    source_keys = (['L4_N2315_B6', 'L6_N2315_B6', 'L8_N2315_B6'] if args.mode == 'lengths'
+                   else ['L5_N2315_B6', 'L5_N12972_B6'])
+    expected_openers = {4: 'rate', 5: 'stare', 6: 'retain', 8: 'reaction'}
+    for source_key in source_keys:
         base = original['conditions'][source_key]
-        if base['opener'] != 'stare' or len(base['answers']) != 1000:
-            parser.error('Expected original STARE conditions with 1,000 answers')
-        for budget in sorted(set(args.budgets)):
-            key = f'L5_N{size}_B{budget}'
+        if base['opener'] != expected_openers[base['length']] or len(base['answers']) != 1000:
+            parser.error(f'Expected original fixed opener and 1,000 answers for {source_key}')
+        for budget in sorted(set(budgets)):
+            key = f'L{base["length"]}_N{base["size"]}_B{budget}'
             specs[key] = {**base, 'budget': budget}
             source_map[key] = source_key
     settings = dict(seed=original['settings']['seed'], depth=1, rollouts=args.rollouts,
                     action_limit=100, recovery=original['settings']['recovery'], workers=args.workers,
                     source=str(args.source.resolve()), output=str(args.output.resolve()))
+    settings['mode'] = args.mode
     digest = hashlib.sha256()
     for name in ('core.py', 'solvers.py', 'batch.py', 'followup.py'):
         digest.update(Path(__file__).with_name(name).read_bytes())
@@ -87,7 +95,9 @@ def main():
     games.mkdir(exist_ok=True)
     tasks = []
     # Validate/import existing entropy records before scheduling expensive work.
+    print(f'Preparing reused entropy records for {len(specs)} conditions ...', flush=True)
     for condition, spec in specs.items():
+        print(f'  Preparing {condition}', flush=True)
         for index, answer in enumerate(spec['answers']):
             entropy_path = games/f'{condition}_A{index}_R0_entropy.json'
             if not entropy_path.exists():
