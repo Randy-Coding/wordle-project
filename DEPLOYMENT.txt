@@ -1,6 +1,22 @@
 WORDLE LAB — SETUP AND DEPLOYMENT
 
+VERCEL SERVICES UPDATE (takes precedence over frontend-only instructions)
+See VERCEL_SERVICES.txt and root vercel.json. The proposed Vercel project
+root is now the repository root, with web/ as a static service and
+server/gateway/ as a stateless API service. The solver remains on the homelab.
+Browser calls default to same-origin /api; clear VITE_API_BASE_URL on Vercel.
+Set WORDLE_UPSTREAM_URL only on the server side. No internal Vercel service
+bindings apply to this static-browser/external-homelab topology. Confirm
+the proposed names/public routes/no-bindings before deployment.
+
 CURRENT-BOARD ESTIMATES
+Next-round requests apply all cached guesses (or the fixed opener) and return
+their board snapshot before queuing the next evaluations. The frontend paints
+that returned snapshot immediately. Therefore guesses stay on the board while
+the next estimates calculate, including while another strategy occupies the
+single worker. A focused gated-worker test covers this ordering and replay;
+it has not been run by the assistant.
+
 After a solver move's feedback is committed, its same bounded job evaluates
 exactly one next decision from the new candidate state. It caches that move
 and the advanced solver RNG, without playing it. Next/Play consumes the

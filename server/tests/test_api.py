@@ -1,6 +1,7 @@
 """Small isolated dictionary only; no research experiments."""
 import time
 import unittest
+from threading import Event
 from fastapi.testclient import TestClient
 
 from server.app import create_app
@@ -153,6 +154,37 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(calls), 1 if board.solved or board.failed else 2)
         if len(board.state.candidates) == 1 and not board.solved:
             self.assertEqual(board.forecast['selected_value'], 1)
+
+    def test_round_publishes_guesses_before_forecasts_finish(self):
+        s = self.create()
+        gate = Event()
+
+        class Waiting:
+            def __init__(self, wrapped):
+                self.wrapped = wrapped
+
+            def choose(self, state, legal):
+                if not gate.wait(5):
+                    raise RuntimeError('Test did not release forecast worker')
+                return self.wrapped.choose(state, legal)
+
+        for board in self.engine.sessions[s['id']]['boards'].values():
+            board.solver = Waiting(board.solver)
+        url = f"/api/sessions/{s['id']}"
+        try:
+            response = self.client.post(url + '/rounds', json={'version': 0})
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            for board in result['session']['boards'].values():
+                self.assertEqual(len(board['moves']), 1)
+                self.assertEqual(board['moves'][0]['guess'], 'stare')
+                self.assertEqual(board['forecast']['status'], 'thinking')
+            visible = self.client.get(url).json()
+            self.assertTrue(all(len(b['moves']) == 1 for b in visible['boards'].values()))
+            self.assertEqual(result, self.client.post(url + '/rounds', json={'version': 0}).json())
+        finally:
+            gate.set()
+        self.wait(result['jobs'])
 
     def test_failed_forecast_retry_does_not_replay_committed_move(self):
         s = self.create()

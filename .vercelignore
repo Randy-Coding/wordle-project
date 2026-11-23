@@ -1,0 +1,14 @@
+.git
+.venv
+node_modules
+web/node_modules
+web/dist
+wordle_resources
+output
+*.gz
+*.tgz
+__pycache__
+**/__pycache__
+**/.env
+**/.env.local
+**/.env.production

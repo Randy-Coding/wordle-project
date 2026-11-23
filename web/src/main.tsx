@@ -13,7 +13,9 @@ const names: Name[] = ['entropy', 'guesses', 'win'];
 const boardNames = [...names, 'human'] as const;
 const titles = { entropy: 'Maximum information', guesses: 'Fewest guesses on average', win: 'Highest win probability', human: 'Your guesses' };
 const descriptions = { entropy: 'Choose the guess that reveals the most information right now.', guesses: 'Estimate the shortest path to the answer, including beyond the cutoff.', win: 'Estimate the best chance of finishing within the remaining budget.', human: 'Same word, same budget, same opener. Choose your next guess.' };
-const apiBase = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+// Services deployments use the current origin and route /api at Vercel.
+// Explicit overrides remain available for the separate local/homelab setup.
+const apiBase = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 class HttpError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }

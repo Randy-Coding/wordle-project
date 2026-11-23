@@ -1,0 +1,85 @@
+VERCEL SERVICES — HOMELAB COMPUTE
+
+This configuration replaces the earlier frontend-only web/ Vercel project.
+Set Vercel Project Root Directory to the REPOSITORY ROOT (not web).
+Root vercel.json owns public routing; each service has its own build/runtime
+configuration. The old web/vercel.json was removed to avoid competing configs.
+
+Proposed service names (confirm before deployment):
+  web     root web/             Vite static frontend, catch-all public route
+  server  root server/gateway/  Stateless FastAPI gateway, /api/* and /health
+
+All solver work remains on the Ansible-managed homelab at server.app:app.
+Do NOT deploy server/app.py as a Vercel function: its in-memory sessions,
+thread pool and forecasts require a stable single process. The gateway
+imports no solver code, dictionary data, or research records. It can run
+across independent Vercel function instances because it owns no job state.
+
+Request flow:
+  Browser -> same-origin /api/... -> Vercel server service -> homelab API
+Paths are preserved, including /api. GET /health forwards homelab readiness.
+Only the app's supported routes are proxied. API responses are not cached.
+The gateway caps request bodies at 4 KiB, uses a 10-second upstream timeout,
+does not retry mutations, and blocks redirects/non-JSON proxy login pages.
+Solver computation runs independently on the homelab, so polling does not
+need to keep a Vercel request open for the duration of a solver decision.
+
+Bindings: NONE. web/ contains browser code, not server-side functions that
+can read runtime bindings. Its fetch calls target public same-origin /api.
+server calls an EXTERNAL homelab origin, not another Vercel service. That
+external origin is not a Vercel service binding. No bound URL is embedded in
+VITE_* variables. If another server-side Vercel service is introduced later,
+declare its actual caller-to-callee binding at that time.
+
+Vercel environment settings:
+  WORDLE_UPSTREAM_URL=https://YOUR-HOMELAB-API-HOSTNAME
+  WORDLE_UPSTREAM_TOKEN=<optional private token enforced by your upstream proxy>
+  VITE_API_BASE_URL=<unset or empty>
+
+Do not set WORDLE_UPSTREAM_URL to Vercel's own domain (that would loop).
+The homelab endpoint must be reachable from Vercel over HTTPS. A private LAN
+hostname or your Windows SSH tunnel is not reachable from deployed Vercel.
+Choose hostname, network reachability and proxy access through Ansible.
+The optional token is forwarded as Authorization: Bearer ... and never
+sent to the browser. It only protects the homelab when its proxy enforces it;
+the gateway does not add authentication to the public website. Configure
+appropriate public traffic limits in Vercel/your proxy for your audience.
+
+Use Production and Preview upstream values deliberately. The same upstream
+shares its compute/session limits across all deployments. Vercel cannot
+automatically provision separate homelab instances for preview deployments.
+
+Browser CORS is no longer needed between the frontend and API in Services
+mode: the browser uses one origin. Keep the homelab's configured local CORS
+origins for standalone Vite operation; gateway calls are server-to-server
+and do not forward the browser's Origin, Cookie, or Authorization headers.
+Ansible remains responsible for homelab service management; no systemd,
+SELinux, DNS or tunnel changes were made by this work.
+
+LOCAL SERVICES CHECK (commands supplied, not executed):
+  1. Keep the homelab API and Windows SSH port-18000 tunnel running.
+  2. Use a NEW Windows PowerShell terminal at the repository root:
+       cd C:\Users\TheDo\Desktop\git\wordle-project
+       Remove-Item Env:VITE_API_BASE_URL -ErrorAction SilentlyContinue
+       $env:WORDLE_UPSTREAM_URL='http://127.0.0.1:18000'
+       npx vercel dev
+  3. Open the URL printed by vercel dev. Verify /health, create/reset,
+     opener validation, human guesses, rounds, polling and current estimates.
+If root/service .env.local files define VITE_API_BASE_URL, remove that override
+for Services testing; an empty variable also explicitly selects same-origin.
+For separate npm run dev plus direct SSH API use, keep the existing override:
+  $env:VITE_API_BASE_URL='http://127.0.0.1:18000'
+
+CHECKS (not run by assistant):
+  .venv\Scripts\python.exe -m pip install -r server/requirements-dev.txt
+  .venv\Scripts\python.exe -m unittest discover -s server/tests -v
+  cd web
+  npm run build
+
+DEPLOY AFTER CONFIRMATION:
+Commit/push the new root config, gateway and frontend change. Configure the
+Vercel repository project at root, add upstream environment values, clear
+the former VITE_API_BASE_URL setting, and deploy using your Git integration
+or `npx vercel` from the repository root. Verify first, then promote/deploy
+production. Runtime upstream changes need a new deployment. No deployment,
+install, build, test or Git commands were run by the assistant.
