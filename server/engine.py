@@ -7,7 +7,7 @@ from threading import RLock
 from time import monotonic
 
 from wordle_solver.core import State, feedback
-from wordle_solver.solvers import Decision, EntropySolver, ExpectimaxSolver, SearchConfig
+from wordle_solver.solvers import Decision, ExpectimaxSolver, SearchConfig
 
 STRATEGIES = {
     'entropy': 'Maximum information',
@@ -15,7 +15,8 @@ STRATEGIES = {
     'win': 'Highest win probability',
 }
 PRESETS = {'demo-10': dict(depth=1, rollouts=10, action_limit=100, seed=0)}
-UNITS = {'entropy': 'bits for next guess', 'guesses': 'estimated guesses to solve',
+# Keep the existing API key for frontend/session compatibility.
+UNITS = {'entropy': 'estimated bits gained within remaining budget', 'guesses': 'estimated guesses to solve',
          'win': 'estimated success probability'}
 
 
@@ -89,8 +90,9 @@ class Engine:
             sid = token_urlsafe(24)
             self.sessions[sid] = dict(answer=answer, budget=budget, preset=preset, opener=opener,
                 version=0, rounds={}, jobs=[], human=Board(State(self.legal, budget), None), touched=monotonic(), boards={
-                    name: Board(State(self.legal, budget), EntropySolver() if name == 'entropy'
-                                else ExpectimaxSolver(name, config)) for name in STRATEGIES})
+                    name: Board(State(self.legal, budget),
+                                ExpectimaxSolver('information' if name == 'entropy' else name, config))
+                    for name in STRATEGIES})
             self._human_move(self.sessions[sid], opener, fixed=True)
             return self.snapshot(sid)
 

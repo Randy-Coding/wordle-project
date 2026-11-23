@@ -12,7 +12,7 @@ type Config = { dictionary: string; opener: string; budgets: number[]; presets: 
 const names: Name[] = ['entropy', 'guesses', 'win'];
 const boardNames = [...names, 'human'] as const;
 const titles = { entropy: 'Maximum information', guesses: 'Fewest guesses on average', win: 'Highest win probability', human: 'Your guesses' };
-const descriptions = { entropy: 'Choose the guess that reveals the most information right now.', guesses: 'Estimate the shortest path to the answer, including beyond the cutoff.', win: 'Estimate the best chance of finishing within the remaining budget.', human: 'Same word, same budget, same opener. Choose your next guess.' };
+const descriptions = { entropy: 'Plan for the most information gained within the remaining budget.', guesses: 'Estimate the shortest path to the answer, including beyond the cutoff.', win: 'Estimate the best chance of finishing within the remaining budget.', human: 'Same word, same budget, same opener. Choose your next guess.' };
 // Services deployments use the current origin and route /api at Vercel.
 // Explicit overrides remain available for the separate local/homelab setup.
 const apiBase = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
@@ -300,7 +300,7 @@ function App() {
       const job = jobs.find(j => j.strategy === name && ['pending', 'running'].includes(j.status));
       const evaluating = !!job || forecast?.status === 'thinking';
       return <article className={`board board-${name}`} key={name}>
-        <div className="board-heading"><span className="strategy-label">{['GREEDY ENTROPY', 'EXPECTIMAX · GUESS COST', 'EXPECTIMAX · WIN RATE', 'HUMAN'][index]}</span><span className={`badge ${board?.solved ? 'success' : ''}`}>{board?.solved ? 'Solved' : board?.failed ? 'Budget reached' : evaluating ? 'Thinking…' : 'Ready'}</span></div>
+        <div className="board-heading"><span className="strategy-label">{['EXPECTIMAX · INFORMATION', 'EXPECTIMAX · GUESS COST', 'EXPECTIMAX · WIN RATE', 'HUMAN'][index]}</span><span className={`badge ${board?.solved ? 'success' : ''}`}>{board?.solved ? 'Solved' : board?.failed ? 'Budget reached' : evaluating ? 'Thinking…' : 'Ready'}</span></div>
         <h2>{titles[name]}</h2><p className="objective">{descriptions[name]}</p>
         <div className="tiles" aria-label={`${titles[name]} guesses`}>{Array.from({length: session?.budget || budget}, (_, row) => {
           const move = board?.moves[row];

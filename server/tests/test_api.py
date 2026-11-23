@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from server.app import create_app
 from server.engine import Engine
 from wordle_solver.core import State, feedback
-from wordle_solver.solvers import EntropySolver, ExpectimaxSolver, SearchConfig
+from wordle_solver.solvers import ExpectimaxSolver, SearchConfig
 
 WORDS = tuple(sorted(('stare', 'eerie', 'serve', 'cigar', 'rebut', 'sissy', 'awake')))
 
@@ -35,6 +35,12 @@ class ApiTests(unittest.TestCase):
         r = self.client.post('/api/sessions', json={'answer': 'eerie', **kwargs})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
+
+    def test_information_board_uses_shared_planner(self):
+        session = self.create()
+        solver = self.engine.sessions[session['id']]['boards']['entropy'].solver
+        self.assertIsInstance(solver, ExpectimaxSolver)
+        self.assertEqual(solver.objective, 'information')
 
     def test_replay_opener_filtering_and_budget(self):
         s = self.create(budget=3)
@@ -232,7 +238,7 @@ class ApiTests(unittest.TestCase):
         self.engine.legal = legal
         expected = {}
         for name in ('entropy', 'guesses', 'win'):
-            solver = EntropySolver() if name == 'entropy' else ExpectimaxSolver(name, SearchConfig())
+            solver = ExpectimaxSolver('information' if name == 'entropy' else name, SearchConfig())
             state = State(legal, 4)
             sequence = []
             while state.remaining:
