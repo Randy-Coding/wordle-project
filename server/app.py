@@ -79,6 +79,7 @@ def create_app(engine=None):
     @app.get('/api/config')
     def config(request: Request):
         return dict(dictionary='Original Wordle · 2,315 answers', word_length=5, opener='stare',
+                    current_board_estimates=True,
                     budgets=[3, 4, 6], presets=PRESETS, strategies=STRATEGIES,
                     preset_note='Provisional demo settings; confirm before the final presentation.',
                     session_ttl_seconds=request.app.state.engine.ttl)

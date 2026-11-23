@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from server.app import create_app
 from server.engine import Engine
 from wordle_solver.core import State, feedback
+from wordle_solver.solvers import EntropySolver, ExpectimaxSolver, SearchConfig
 
 WORDS = tuple(sorted(('stare', 'eerie', 'serve', 'cigar', 'rebut', 'sissy', 'awake')))
 
@@ -97,6 +98,7 @@ class ApiTests(unittest.TestCase):
                 raise RuntimeError('test failure')
 
         board.solver = Broken()
+        board.next_decision, board.next_solver = None, None
         ids = self.client.post(url + '/rounds', json={'version': 1}).json()['jobs']
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -112,6 +114,113 @@ class ApiTests(unittest.TestCase):
         self.client.post(f"/api/jobs/{failed['id']}/retry")
         self.wait([failed['id']])
         self.assertEqual(len(board.moves), 2)
+
+    def test_forecast_matches_visible_board_and_cached_move_is_reused(self):
+        s = self.create()
+        url = f"/api/sessions/{s['id']}"
+        board = self.engine.sessions[s['id']]['boards']['guesses']
+        calls = []
+
+        class Counting:
+            def __init__(self, wrapped):
+                self.wrapped = wrapped
+
+            def choose(self, state, legal):
+                calls.append(state)
+                return self.wrapped.choose(state, legal)
+
+        board.solver = Counting(board.solver)
+        self.wait(self.client.post(url + '/rounds', json={'version': 0}).json()['jobs'])
+        snapshot = self.client.get(url).json()
+        current = snapshot['boards']['guesses']
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0], board.state)
+        self.assertEqual(current['forecast']['after_turn'], 1)
+        self.assertEqual(current['forecast']['status'], 'ready')
+        self.assertEqual(current['forecast']['selected_value'], -board.next_decision.values[board.next_decision.guess])
+        self.assertEqual(current['planning_seconds'], board.next_decision.seconds)
+        self.assertEqual(current['moves'][0]['planning_seconds'], 0)
+        self.assertNotIn('guess', current['forecast'])
+        for name, visible in snapshot['boards'].items():
+            if visible['candidates'] == 1:
+                self.assertEqual(visible['forecast']['selected_value'], 0 if name == 'entropy' else 1)
+        cached_guess, cached_seconds = board.next_decision.guess, board.next_decision.seconds
+        self.wait(self.client.post(url + '/rounds', json={'version': 1}).json()['jobs'])
+        # The second move is played directly from cache; another call is made
+        # only if a third move needs planning from the new visible state.
+        self.assertEqual(board.moves[1]['guess'], cached_guess)
+        self.assertEqual(board.moves[1]['planning_seconds'], cached_seconds)
+        self.assertEqual(len(calls), 1 if board.solved or board.failed else 2)
+        if len(board.state.candidates) == 1 and not board.solved:
+            self.assertEqual(board.forecast['selected_value'], 1)
+
+    def test_failed_forecast_retry_does_not_replay_committed_move(self):
+        s = self.create()
+        url = f"/api/sessions/{s['id']}"
+        board = self.engine.sessions[s['id']]['boards']['entropy']
+        original = board.solver
+
+        class Broken:
+            def choose(self, state, legal):
+                raise RuntimeError('forecast failure')
+
+        board.solver = Broken()
+        ids = self.client.post(url + '/rounds', json={'version': 0}).json()['jobs']
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            jobs = [self.client.get('/api/jobs/' + jid).json() for jid in ids]
+            if all(j['status'] in ('complete', 'failed') for j in jobs):
+                break
+            time.sleep(.01)
+        failed = next(j for j in jobs if j['strategy'] == 'entropy')
+        self.assertEqual(failed['status'], 'failed')
+        self.assertEqual(failed['phase'], 'forecast')
+        self.assertEqual(len(board.moves), 1)
+        self.assertEqual(board.forecast['status'], 'failed')
+        board.solver = original
+        self.client.post(f"/api/jobs/{failed['id']}/retry")
+        self.wait([failed['id']])
+        self.assertEqual(len(board.moves), 1)
+        self.assertEqual(board.forecast['status'], 'ready')
+
+    def test_terminal_boards_have_no_next_move_forecast(self):
+        s = self.create(answer='stare')
+        ids = self.client.post(f"/api/sessions/{s['id']}/rounds", json={'version': 0}).json()['jobs']
+        self.wait(ids)
+        snapshot = self.client.get(f"/api/sessions/{s['id']}").json()
+        for board in snapshot['boards'].values():
+            self.assertIsNone(board['forecast'])
+            self.assertEqual(board['planning_seconds'], 0)
+
+    def test_preplanning_preserves_original_solver_random_streams(self):
+        # Several words share STARE feedback, exercising actual sampled search
+        # and RNG advancement rather than only the singleton shortcut.
+        legal = tuple(sorted(set(WORDS) | {'hyper', 'mover', 'offer', 'buyer', 'ruler',
+                       'miner', 'cider', 'rider', 'drier', 'plier', 'flier', 'crier', 'pried'}))
+        self.engine.legal = legal
+        expected = {}
+        for name in ('entropy', 'guesses', 'win'):
+            solver = EntropySolver() if name == 'entropy' else ExpectimaxSolver(name, SearchConfig())
+            state = State(legal, 4)
+            sequence = []
+            while state.remaining:
+                guess = 'stare' if not sequence else solver.choose(state, legal).guess
+                sequence.append(guess)
+                state = state.observe(guess, feedback(guess, 'hyper'))
+                if guess == 'hyper':
+                    break
+            expected[name] = sequence
+        s = self.create(answer='hyper', budget=4)
+        url = f"/api/sessions/{s['id']}"
+        for version in range(4):
+            result = self.client.post(url + '/rounds', json={'version': version})
+            self.assertEqual(result.status_code, 200, result.text)
+            self.wait(result.json()['jobs'])
+            current = self.client.get(url).json()
+            if all(b['solved'] or b['failed'] for b in current['boards'].values()):
+                break
+        for name, sequence in expected.items():
+            self.assertEqual([m['guess'] for m in current['boards'][name]['moves']], sequence)
 
     def test_queue_and_session_limits(self):
         self.engine.max_sessions = 1

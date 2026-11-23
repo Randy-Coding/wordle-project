@@ -29,6 +29,11 @@ class Board:
     moves: list = field(default_factory=list)
     solved: bool = False
     failed: bool = False
+    next_decision: Decision | None = None
+    next_solver: object = None
+    forecast: dict | None = None
+    planning_seconds: float = 0.0
+    last_planning_seconds: float = 0.0
 
 
 class Engine:
@@ -123,6 +128,8 @@ class Engine:
                 human=dict(moves=deepcopy(s['human'].moves), candidates=len(s['human'].state.candidates),
                            solved=s['human'].solved, failed=s['human'].failed),
                 boards={name: dict(moves=deepcopy(b.moves), candidates=len(b.state.candidates),
+                                  forecast=deepcopy(b.forecast), planning_seconds=b.planning_seconds,
+                                  last_planning_seconds=b.last_planning_seconds,
                                   solved=b.solved, failed=b.failed) for name, b in s['boards'].items()},
                 jobs=[jid for jid in s['jobs'] if self.jobs[jid]['status'] in ('pending', 'running', 'failed')])
             if reveal:
@@ -175,36 +182,72 @@ class Engine:
             return self.job(jid)
 
     def _run(self, jid):
-        with self.lock:
-            j = self.jobs[jid]
-            j['status'] = 'running'
-            s = self.sessions[j['session']]
-            board = s['boards'][j['strategy']]
-            # Work on a copy so an exception cannot advance the persistent RNG.
-            solver = deepcopy(board.solver)
-            state = board.state
-            forced = not board.moves
         try:
-            decision = Decision(s['opener'], {}, 0.0) if forced else solver.choose(state, self.legal)
-            pattern = feedback(decision.guess, s['answer'])
-            next_state = state.observe(decision.guess, pattern)
-            value = decision.values.get(decision.guess)
-            name = j['strategy']
-            move = dict(strategy=name, guess=decision.guess, feedback=pattern,
-                turn=len(board.moves) + 1, candidates=len(next_state.candidates),
-                remaining=next_state.remaining, planning_seconds=decision.seconds,
-                cumulative_seconds=sum(m['planning_seconds'] for m in board.moves) + decision.seconds,
-                selected_value=-value if name == 'guesses' and value is not None else value,
-                units={'entropy': 'bits', 'guesses': 'estimated remaining guesses', 'win': 'estimated success probability'}[name],
-                fixed_opener=forced, solved=decision.guess == s['answer'],
-                failed=next_state.remaining == 0 and decision.guess != s['answer'])
             with self.lock:
-                board.state, board.solver = next_state, solver
-                board.moves.append(move)
-                board.solved, board.failed = move['solved'], move['failed']
-                j.update(status='complete', move=move)
+                j = self.jobs[jid]
+                j['status'] = 'running'
+                s = self.sessions[j['session']]
+                name = j['strategy']
+                board = s['boards'][name]
+                phase = j.get('phase', 'move')
+                units = {'entropy': 'bits for next guess', 'guesses': 'estimated guesses to solve',
+                         'win': 'estimated success probability'}[name]
+                if phase == 'move':
+                    state = board.state
+                    forced = not board.moves
+                    cached = board.next_decision
+                    solver = deepcopy(board.next_solver if cached is not None else board.solver)
+            if phase == 'move':
+                decision = (Decision(s['opener'], {}, 0.0) if forced else
+                            cached if cached is not None else solver.choose(state, self.legal))
+                # Only the environment receives the real answer, after choosing.
+                pattern = feedback(decision.guess, s['answer'])
+                next_state = state.observe(decision.guess, pattern)
+                value = decision.values.get(decision.guess)
+                with self.lock:
+                    if not forced and cached is None:
+                        board.planning_seconds += decision.seconds
+                        board.last_planning_seconds = decision.seconds
+                    move = dict(strategy=name, guess=decision.guess, feedback=pattern,
+                        turn=len(board.moves) + 1, candidates=len(next_state.candidates),
+                        remaining=next_state.remaining, planning_seconds=decision.seconds,
+                        cumulative_seconds=board.planning_seconds,
+                        selected_value=-value if name == 'guesses' and value is not None else value,
+                        units=units, fixed_opener=forced, solved=decision.guess == s['answer'],
+                        failed=next_state.remaining == 0 and decision.guess != s['answer'])
+                    board.state, board.solver = next_state, solver
+                    board.moves.append(move)
+                    board.solved, board.failed = move['solved'], move['failed']
+                    board.next_decision, board.next_solver = None, None
+                    board.forecast = None
+                    # A failed forecast retry resumes here, never applies this move twice.
+                    j.update(move=move, phase='forecast')
+            with self.lock:
+                if board.solved or board.failed:
+                    j.update(status='complete', error=None)
+                    return
+                board.forecast = dict(status='thinking', after_turn=len(board.moves))
+                solver = deepcopy(board.solver)
+                state = board.state
+            # One additional decision only, using the visible board's belief state.
+            # No feedback is applied and no further forecast is scheduled.
+            decision = solver.choose(state, self.legal)
+            value = decision.values[decision.guess]
+            with self.lock:
+                # Cache only the selected action, not diagnostic trees/root scores.
+                board.next_decision = Decision(decision.guess, {decision.guess: value}, decision.seconds)
+                board.next_solver = solver
+                board.planning_seconds += decision.seconds
+                board.last_planning_seconds = decision.seconds
+                board.forecast = dict(status='ready', after_turn=len(board.moves),
+                    selected_value=-value if name == 'guesses' else value, units=units,
+                    planning_seconds=decision.seconds)
+                j.update(status='complete', error=None)
         except Exception:
             import logging
             logging.exception('Demo move failed')
             with self.lock:
-                j.update(status='failed', error='Move computation failed. Retry this move or reset.')
+                if j.get('phase') == 'forecast':
+                    board.forecast = dict(status='failed', after_turn=len(board.moves))
+                j.update(status='failed', error=('Next-move evaluation failed. Retry to update the estimate.'
+                         if j.get('phase') == 'forecast' else 'Move computation failed. Retry this move or reset.'))

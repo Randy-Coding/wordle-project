@@ -1,5 +1,31 @@
 WORDLE LAB — SETUP AND DEPLOYMENT
 
+CURRENT-BOARD ESTIMATES
+After a solver move's feedback is committed, its same bounded job evaluates
+exactly one next decision from the new candidate state. It caches that move
+and the advanced solver RNG, without playing it. Next/Play consumes the
+cache and evaluates one successor. The visible footer therefore describes
+the current board: information bits for the next guess, estimated guesses
+to solve (including that upcoming guess), or success probability within
+the remaining budget. Terminal boards have no next-decision estimate.
+The actual hidden answer is never supplied to choose().
+
+Move feedback becomes visible while the forecast computes. Jobs remain
+running until the forecast is ready, and Next waits for the round's jobs.
+Pause stops future played rounds; one in-flight next-move evaluation finishes.
+There is no continuous background game. A disconnected client leaves at
+most the current jobs and one cached decision per active board. This is
+one decision ahead of the former manual behavior; it may do unused work
+when the audience stops early. Solver source and search settings are unchanged.
+
+Planning totals include already-computed cached next moves. Those seconds
+are not added again when the move is played. Per-row times still show that
+move's original decision time; the fixed opener remains zero. Evaluation
+failure retry resumes evaluation and never repeats an already-applied move.
+Tests for cache reuse, current-state alignment, failure retry, terminal
+boards and preserved solver streams were added but not run by the assistant.
+Pull the update and restart the manual backend; Reset the browser session.
+
 CUSTOM OPENER UPDATE
 Opening guess is editable before Start, defaulting to STARE. The backend
 validates membership in the same legal dictionary, stores it per session,

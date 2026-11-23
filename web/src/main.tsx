@@ -4,7 +4,8 @@ import './style.css';
 
 type Name = 'entropy' | 'guesses' | 'win';
 type Move = { guess: string; feedback: number[]; turn: number; candidates: number; remaining: number; planning_seconds: number; cumulative_seconds: number; selected_value: number | null; units: string; fixed_opener: boolean; solved: boolean; failed: boolean };
-type Board = { moves: Move[]; candidates: number; solved: boolean; failed: boolean };
+type Forecast = { status: 'thinking' | 'ready' | 'failed'; after_turn: number; selected_value?: number; units?: string; planning_seconds?: number };
+type Board = { moves: Move[]; candidates: number; solved: boolean; failed: boolean; forecast?: Forecast | null; planning_seconds?: number; last_planning_seconds?: number };
 type Session = { id: string; version: number; budget: number; preset: string; opener?: string; boards: Record<Name, Board>; human?: Board; jobs: string[]; answer?: string };
 type Job = { id: string; strategy: Name; status: 'pending' | 'running' | 'complete' | 'failed'; error: string | null };
 type Config = { dictionary: string; opener: string; budgets: number[]; presets: Record<string, {depth: number; rollouts: number; action_limit: number; seed: number}>; preset_note: string };
@@ -47,6 +48,7 @@ function App() {
   const [waiting, setWaiting] = useState(0);
   const [pollNonce, setPollNonce] = useState(0);
   const [humanGuess, setHumanGuess] = useState('');
+  const [showHuman, setShowHuman] = useState(true);
   const [humanBusy, setHumanBusy] = useState(false);
   const [humanError, setHumanError] = useState('');
   const humanSubmitting = useRef(false);
@@ -265,13 +267,18 @@ function App() {
       {revealed && <p className="answer">Hidden answer: <strong>{secret.toUpperCase()}</strong></p>}
     </section>
     {(error || failed) && <div className="error" role="alert"><span>{error || jobs.find(j => j.status === 'failed')?.error}</span><button onClick={() => void retry()}>Retry</button><button onClick={reset}>Reset session</button></div>}
-    <div className="round-status" role="status">{working ? `Thinking · ${waiting.toFixed(1)}s waiting (includes queue time)` : done ? session?.human && !session.human.solved && !session.human.failed ? 'Solvers finished · you can keep playing your board' : 'Comparison complete' : playing ? 'Playback · waiting for the next round' : session ? 'Ready for the next round' : 'Choose an answer, or leave it blank for a random puzzle'}</div>
-    <section className="boards" aria-label="Strategy comparison">{boardNames.map((name, index) => {
+    <div className="round-status">
+      <span role="status">{working ? `Thinking · ${waiting.toFixed(1)}s waiting (includes queue time)` : done ? showHuman && session?.human && !session.human.solved && !session.human.failed ? 'Solvers finished · you can keep playing your board' : 'Comparison complete' : playing ? 'Playback · waiting for the next round' : session ? 'Ready for the next round' : 'Choose an answer, or leave it blank for a random puzzle'}</span>
+      <label className="human-toggle"><input type="checkbox" role="switch" checked={showHuman} onChange={event => setShowHuman(event.target.checked)}/>Human player</label>
+    </div>
+    <section className={`boards${showHuman ? '' : ' boards-without-human'}`} aria-label="Strategy comparison">{boardNames.filter(name => showHuman || name !== 'human').map((name, index) => {
       const board = name === 'human' ? session?.human : session?.boards[name];
       const last = board?.moves.at(-1);
+      const forecast = board?.forecast?.after_turn === board?.moves.length ? board?.forecast : null;
       const job = jobs.find(j => j.strategy === name && ['pending', 'running'].includes(j.status));
+      const evaluating = !!job || forecast?.status === 'thinking';
       return <article className={`board board-${name}`} key={name}>
-        <div className="board-heading"><span className="strategy-label">{['GREEDY ENTROPY', 'EXPECTIMAX · GUESS COST', 'EXPECTIMAX · WIN RATE', 'HUMAN'][index]}</span><span className={`badge ${board?.solved ? 'success' : ''}`}>{board?.solved ? 'Solved' : board?.failed ? 'Budget reached' : job ? 'Thinking…' : 'Ready'}</span></div>
+        <div className="board-heading"><span className="strategy-label">{['GREEDY ENTROPY', 'EXPECTIMAX · GUESS COST', 'EXPECTIMAX · WIN RATE', 'HUMAN'][index]}</span><span className={`badge ${board?.solved ? 'success' : ''}`}>{board?.solved ? 'Solved' : board?.failed ? 'Budget reached' : evaluating ? 'Thinking…' : 'Ready'}</span></div>
         <h2>{titles[name]}</h2><p className="objective">{descriptions[name]}</p>
         <div className="tiles" aria-label={`${titles[name]} guesses`}>{Array.from({length: session?.budget || budget}, (_, row) => {
           const move = board?.moves[row];
@@ -286,8 +293,8 @@ function App() {
           {humanError && <p id="human-error" role="alert">{humanError}</p>}
           <p role="status">{!session ? 'Start a comparison to join in.' : !board ? 'Update and restart the backend, then reset to play.' : board.solved ? 'You solved it!' : board.failed ? 'No guesses left. Reveal the answer or reset to play again.' : 'Play independently of the solver rounds.'}</p>
         </div> : <>
-          <div className="timing"><span>Last planning <strong>{(last?.planning_seconds || 0).toFixed(3)}s</strong></span><span>Total planning <strong>{(last?.cumulative_seconds || 0).toFixed(3)}s</strong></span></div>
-          {last && !last.fixed_opener && <p className="insight">{`${last.selected_value === null ? '—' : name === 'win' ? `${(last.selected_value * 100).toFixed(1)}%` : last.selected_value.toFixed(3)} ${last.units}${name === 'win' ? ' · An estimate, not a guaranteed win.' : '.'}`}</p>}
+          <div className="timing"><span>Last planning <strong>{(board?.last_planning_seconds ?? last?.planning_seconds ?? 0).toFixed(3)}s</strong></span><span>Total planning <strong>{(board?.planning_seconds ?? last?.cumulative_seconds ?? 0).toFixed(3)}s</strong></span></div>
+          {board && last && <p className="insight" role="status">{board.solved ? 'Solved.' : board.failed ? 'No guesses left.' : forecast?.status === 'ready' && forecast.selected_value !== undefined ? `${name === 'win' ? `${(forecast.selected_value * 100).toFixed(1)}%` : forecast.selected_value.toFixed(3)} ${forecast.units}.` : forecast?.status === 'failed' ? 'Next-move evaluation failed. Retry to update the estimate.' : evaluating ? 'Evaluating next move…' : 'Current-board estimate unavailable. Update and restart the backend, then reset.'}</p>}
         </>}
       </article>;
     })}</section>
