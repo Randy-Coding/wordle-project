@@ -85,7 +85,7 @@ def create_app(engine=None):
 
     @app.post('/api/sessions')
     def create(body: SessionInput, request: Request):
-        return request.app.state.engine.create(body.answer, body.budget, body.preset)
+        return request.app.state.engine.create(body.answer, body.budget, body.preset, body.opener)
 
     @app.get('/api/sessions/{sid}')
     def snapshot(sid: str, request: Request, reveal: bool = False):
@@ -99,6 +99,10 @@ def create_app(engine=None):
     def job(jid: str, request: Request):
         return request.app.state.engine.job(jid)
 
+    @app.post('/api/sessions/{sid}/human-guesses')
+    def human_guess(sid: str, body: HumanGuessInput, request: Request):
+        return request.app.state.engine.human_guess(sid, body.guess, body.version)
+
     @app.post('/api/jobs/{jid}/retry')
     def retry(jid: str, request: Request):
         return request.app.state.engine.retry(jid)
@@ -111,11 +115,18 @@ class SessionInput(BaseModel):
     answer: str | None = Field(default=None, min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
     budget: int = Field(default=6, strict=True)
     preset: str = Field(default='demo-10', max_length=32)
+    opener: str = Field(default='stare', min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
 
 
 class RoundInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     version: int = Field(ge=0, le=6, strict=True)
+
+
+class HumanGuessInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    guess: str = Field(min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
+    version: int = Field(ge=1, le=6, strict=True)
 
 
 app = create_app()

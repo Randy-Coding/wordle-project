@@ -65,28 +65,63 @@ class Engine:
         session['touched'] = monotonic()
         return session
 
-    def create(self, answer=None, budget=6, preset='demo-10'):
+    def create(self, answer=None, budget=6, preset='demo-10', opener='stare'):
         with self.lock:
             self._clean()
             if len(self.sessions) >= self.max_sessions:
                 raise ApiError(503, 'Demo is busy. Try again after an existing session expires.')
             if preset not in PRESETS or budget not in (3, 4, 6):
                 raise ApiError(422, 'Choose a supported preset and budget.')
+            opener = opener.lower().strip()
+            if opener not in self.legal:
+                raise ApiError(422, 'Opener must be in the original five-letter answer dictionary.')
             answer = answer.lower().strip() if answer else choice(self.legal)
             if answer not in self.legal:
                 raise ApiError(422, 'Answer must be in the original five-letter answer dictionary.')
             config = SearchConfig(**PRESETS[preset])
             sid = token_urlsafe(24)
-            self.sessions[sid] = dict(answer=answer, budget=budget, preset=preset,
-                version=0, rounds={}, jobs=[], touched=monotonic(), boards={
+            self.sessions[sid] = dict(answer=answer, budget=budget, preset=preset, opener=opener,
+                version=0, rounds={}, jobs=[], human=Board(State(self.legal, budget), None), touched=monotonic(), boards={
                     name: Board(State(self.legal, budget), EntropySolver() if name == 'entropy'
                                 else ExpectimaxSolver(name, config)) for name in STRATEGIES})
+            self._human_move(self.sessions[sid], opener, fixed=True)
+            return self.snapshot(sid)
+
+    def _human_move(self, session, guess, fixed=False):
+        board = session['human']
+        pattern = feedback(guess, session['answer'])
+        state = board.state.observe(guess, pattern)
+        solved = guess == session['answer']
+        board.state = state
+        board.solved, board.failed = solved, not solved and state.remaining == 0
+        board.moves.append(dict(strategy='human', guess=guess, feedback=pattern,
+            turn=len(board.moves) + 1, candidates=len(state.candidates), remaining=state.remaining,
+            planning_seconds=0, cumulative_seconds=0, selected_value=None, units='',
+            fixed_opener=fixed, solved=board.solved, failed=board.failed))
+
+    def human_guess(self, sid, guess, version):
+        with self.lock:
+            s = self._session(sid)
+            board = s['human']
+            guess = guess.lower()
+            if guess not in self.legal:
+                raise ApiError(422, 'Use a word from the original 2,315-answer dictionary.')
+            # Version is the number of human moves already observed by the client.
+            if 1 <= version < len(board.moves) and board.moves[version]['guess'] == guess:
+                return self.snapshot(sid)
+            if version != len(board.moves):
+                raise ApiError(409, 'Human board changed. Reload the page to refresh it.')
+            if board.solved or board.failed:
+                raise ApiError(409, 'Your board has finished. Reset to play again.')
+            self._human_move(s, guess)
             return self.snapshot(sid)
 
     def snapshot(self, sid, reveal=False):
         with self.lock:
             s = self._session(sid)
-            result = dict(id=sid, version=s['version'], budget=s['budget'], preset=s['preset'],
+            result = dict(id=sid, version=s['version'], budget=s['budget'], preset=s['preset'], opener=s['opener'],
+                human=dict(moves=deepcopy(s['human'].moves), candidates=len(s['human'].state.candidates),
+                           solved=s['human'].solved, failed=s['human'].failed),
                 boards={name: dict(moves=deepcopy(b.moves), candidates=len(b.state.candidates),
                                   solved=b.solved, failed=b.failed) for name, b in s['boards'].items()},
                 jobs=[jid for jid in s['jobs'] if self.jobs[jid]['status'] in ('pending', 'running', 'failed')])
@@ -150,7 +185,7 @@ class Engine:
             state = board.state
             forced = not board.moves
         try:
-            decision = Decision('stare', {}, 0.0) if forced else solver.choose(state, self.legal)
+            decision = Decision(s['opener'], {}, 0.0) if forced else solver.choose(state, self.legal)
             pattern = feedback(decision.guess, s['answer'])
             next_state = state.observe(decision.guess, pattern)
             value = decision.values.get(decision.guess)

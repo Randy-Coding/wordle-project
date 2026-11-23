@@ -121,6 +121,57 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post(f"/api/sessions/{s['id']}/rounds", json={'version': 0}).status_code, 503)
         self.assertEqual(self.engine.sessions[s['id']]['version'], 0)
 
+    def test_human_guesses_are_independent_and_retry_safe(self):
+        s = self.create(budget=3)
+        url = f"/api/sessions/{s['id']}/human-guesses"
+        self.assertEqual(s['human']['moves'][0]['guess'], 'stare')
+        self.assertEqual(s['human']['moves'][0]['remaining'], 2)
+        self.assertTrue(s['human']['moves'][0]['fixed_opener'])
+        invalid = self.client.post(url, json={'guess': 'xxxxx', 'version': 1})
+        self.assertEqual(invalid.status_code, 422)
+        body = {'guess': 'serve', 'version': 1}
+        first = self.client.post(url, json=body)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json(), self.client.post(url, json=body).json())
+        self.assertEqual(first.json()['version'], 0)
+        self.assertTrue(all(not b['moves'] for b in first.json()['boards'].values()))
+        self.assertEqual(first.json()['human']['moves'][-1]['feedback'], list(feedback('serve', 'eerie')))
+        self.assertEqual(self.client.post(url, json={'guess': 'cigar', 'version': 1}).status_code, 409)
+        win = self.client.post(url, json={'guess': 'EERIE', 'version': 2})
+        self.assertEqual(win.status_code, 200, win.text)
+        self.assertTrue(win.json()['human']['solved'])
+        self.assertEqual(len(win.json()['human']['moves']), 3)
+        self.assertEqual(self.client.post(url, json={'guess': 'eerie', 'version': 2}).status_code, 200)
+        self.assertEqual(self.client.post(url, json={'guess': 'cigar', 'version': 3}).status_code, 409)
+
+    def test_human_budget_loss_and_session_isolation(self):
+        s = self.create(budget=3)
+        url = f"/api/sessions/{s['id']}/human-guesses"
+        self.client.post(url, json={'guess': 'cigar', 'version': 1})
+        result = self.client.post(url, json={'guess': 'rebut', 'version': 2}).json()
+        self.assertTrue(result['human']['failed'])
+        self.assertFalse(result['human']['solved'])
+        self.assertEqual(self.client.post(url, json={'guess': 'eerie', 'version': 3}).status_code, 409)
+        other = self.create(answer='stare')
+        self.assertEqual(len(other['human']['moves']), 1)
+        self.assertTrue(other['human']['solved'])
+
+    def test_custom_opener_is_shared_and_validated(self):
+        self.assertEqual(self.client.post('/api/sessions', json={'opener': 'xxxxx'}).status_code, 422)
+        self.assertEqual(self.client.post('/api/sessions', json={'opener': 'a'}).status_code, 422)
+        s = self.create(opener='SERVE')
+        self.assertEqual(s['opener'], 'serve')
+        self.assertEqual(s['human']['moves'][0]['guess'], 'serve')
+        result = self.client.post(f"/api/sessions/{s['id']}/rounds", json={'version': 0})
+        for job in self.wait(result.json()['jobs']):
+            self.assertEqual(job['move']['guess'], 'serve')
+            self.assertTrue(job['move']['fixed_opener'])
+            self.assertEqual(job['move']['remaining'], 5)
+            self.assertEqual(job['move']['planning_seconds'], 0)
+            self.assertIsNone(job['move']['selected_value'])
+        solved = self.create(opener='EERIE')
+        self.assertTrue(solved['human']['solved'])
+
 
 if __name__ == '__main__':
     unittest.main()

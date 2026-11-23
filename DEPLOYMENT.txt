@@ -1,5 +1,35 @@
 WORDLE LAB — SETUP AND DEPLOYMENT
 
+CUSTOM OPENER UPDATE
+Opening guess is editable before Start, defaulting to STARE. The backend
+validates membership in the same legal dictionary, stores it per session,
+and shares it across all three solvers and the human board. It still consumes
+one turn, skips search, and has no solver score. Reset to choose another
+opener. Existing solver defaults and research runs are unchanged. Copy the
+updated server/ to the homelab and restart the manual API as described below.
+The custom-opener API test is written but has not been executed.
+
+HUMAN BOARD UPDATE
+The fourth board accepts human guesses independently of solver playback,
+using the same secret, legal dictionary and budget. STARE is its shared first
+move and counts against the budget. Human requests have their own move
+version so retries cannot consume an extra guess. There is no human timing
+or invented solver score. The board stops on success or budget exhaustion.
+Copy the updated server/ folder to the homelab, restart the manually running
+Uvicorn process, then Reset in the browser. Existing in-memory sessions do
+not survive a backend restart. New API tests are written, not executed.
+
+For the current manual setup (no system service), Windows PowerShell:
+  cd C:\Users\TheDo\Desktop\git\wordle-project
+  scp -r server randy@homelab:/home/randy/homelab/wordle-project/
+Then Ctrl+C in the homelab Uvicorn terminal and run:
+  cd /home/randy/homelab/wordle-project
+  .venv/bin/python -m unittest discover -s server/tests -v
+  .venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 8000 --workers 1
+Keep the existing SSH tunnel on local port 18000 and the Vite dev server.
+The service/proxy examples later in this file are optional future references;
+hosting will be managed by the user's Ansible deployment.
+
 STATUS
 Source and tests are written. No installs, tests, builds, servers, Git
 commands, experiments or deployments were executed by the assistant, as
