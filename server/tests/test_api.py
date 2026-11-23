@@ -172,6 +172,19 @@ class ApiTests(unittest.TestCase):
         solved = self.create(opener='EERIE')
         self.assertTrue(solved['human']['solved'])
 
+    def test_setup_validation_does_not_create_sessions_or_jobs(self):
+        for body, expected in [
+            ({'opener': 'STARE'}, {'opener_valid': True, 'answer_valid': True}),
+            ({'opener': 'xxxxx', 'answer': 'eerie'}, {'opener_valid': False, 'answer_valid': True}),
+            ({'opener': 'serve', 'answer': 'xxxxx'}, {'opener_valid': True, 'answer_valid': False}),
+        ]:
+            result = self.client.post('/api/validate-setup', json=body)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json(), expected)
+        self.assertEqual(self.client.post('/api/validate-setup', json={'opener': 'ab'}).status_code, 422)
+        self.assertFalse(self.engine.sessions)
+        self.assertFalse(self.engine.jobs)
+
 
 if __name__ == '__main__':
     unittest.main()

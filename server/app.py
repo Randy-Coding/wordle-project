@@ -87,6 +87,12 @@ def create_app(engine=None):
     def create(body: SessionInput, request: Request):
         return request.app.state.engine.create(body.answer, body.budget, body.preset, body.opener)
 
+    @app.post('/api/validate-setup')
+    def validate_setup(body: SetupInput, request: Request):
+        legal = request.app.state.engine.legal
+        return dict(opener_valid=body.opener.lower() in legal,
+                    answer_valid=body.answer is None or body.answer.lower() in legal)
+
     @app.get('/api/sessions/{sid}')
     def snapshot(sid: str, request: Request, reveal: bool = False):
         return request.app.state.engine.snapshot(sid, reveal)
@@ -116,6 +122,12 @@ class SessionInput(BaseModel):
     budget: int = Field(default=6, strict=True)
     preset: str = Field(default='demo-10', max_length=32)
     opener: str = Field(default='stare', min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
+
+
+class SetupInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    opener: str = Field(min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
+    answer: str | None = Field(default=None, min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
 
 
 class RoundInput(BaseModel):

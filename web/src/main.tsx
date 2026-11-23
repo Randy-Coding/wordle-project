@@ -33,6 +33,9 @@ function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [answer, setAnswer] = useState('');
   const [opener, setOpener] = useState('stare');
+  const [validation, setValidation] = useState<{key: string; opener_valid: boolean; answer_valid: boolean} | null>(null);
+  const [validationError, setValidationError] = useState('');
+  const [validationRetry, setValidationRetry] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [secret, setSecret] = useState('');
   const [budget, setBudget] = useState(6);
@@ -56,6 +59,23 @@ function App() {
   const working = jobs.some(j => j.status === 'pending' || j.status === 'running');
   const failed = jobs.some(j => j.status === 'failed');
   const done = !!session && names.every(n => session.boards[n].solved || session.boards[n].failed);
+  const setupKey = `${opener.toLowerCase()}:${answer.toLowerCase()}`;
+  const checkedSetup = validation?.key === setupKey ? validation : null;
+  const setupValid = !!checkedSetup?.opener_valid && !!checkedSetup.answer_valid;
+
+  useEffect(() => {
+    setValidationError('');
+    if (session || opener.length !== 5 || (answer.length !== 0 && answer.length !== 5)) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await api<{opener_valid: boolean; answer_valid: boolean}>('/api/validate-setup',
+          {opener, answer: answer || null});
+        if (!cancelled) setValidation({...result, key: setupKey});
+      } catch (e) { if (!cancelled) setValidationError((e as Error).message); }
+    }, 200);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [opener, answer, session?.id, setupKey, validationRetry]);
 
   function accept(s: Session | null) {
     const previous = sessionRef.current;
@@ -154,7 +174,7 @@ function App() {
   }
 
   async function start() {
-    if (submitting.current) return;
+    if (submitting.current || !setupValid) return;
     submitting.current = true; setBusy(true); setError('');
     const current = epoch.current;
     try {
@@ -237,8 +257,10 @@ function App() {
         <label>Opening guess<input value={session?.opener ?? opener} onChange={e => setOpener(e.target.value.replace(/[^a-z]/gi, '').slice(0, 5).toLowerCase())} maxLength={5} autoComplete="off" spellCheck={false} disabled={!!session || busy} style={{textTransform: 'uppercase'}}/></label>
         <label>Guess budget<select value={budget} onChange={e => setBudget(Number(e.target.value))} disabled={!!session || busy}>{(config?.budgets || [3,4,6]).map(n => <option key={n} value={n}>{n} guesses</option>)}</select></label>
         <label>Playback interval<select value={delay} onChange={e => setDelay(Number(e.target.value))}><option value={750}>0.75 seconds</option><option value={1500}>1.5 seconds</option><option value={3000}>3 seconds</option></select></label>
-        {!session ? <button className="primary" disabled={!config || busy || opener.length !== 5} onClick={() => void start()}>{busy ? 'Starting…' : 'Start comparison'}</button> : <div className="actions"><button className="primary" disabled={busy || working || failed || done || !!error} onClick={() => void next()}>Next round</button><button disabled={done || failed || !!error} onClick={() => setPlaying(!playing)}>{playing ? 'Pause' : 'Play'}</button></div>}
+        {!session ? <button className="primary" disabled={!config || busy || !setupValid || !!validationError} onClick={() => void start()}>{busy ? 'Starting…' : 'Start comparison'}</button> : <div className="actions"><button className="primary" disabled={busy || working || failed || done || !!error} onClick={() => void next()}>Next round</button><button disabled={done || failed || !!error} onClick={() => setPlaying(!playing)}>{playing ? 'Pause' : 'Play'}</button></div>}
       </div>
+      {!session && checkedSetup && !setupValid && <p className="setup-validation" role="status">{!checkedSetup.opener_valid ? 'Opening guess is not in the dictionary.' : 'Hidden answer is not in the dictionary.'}</p>}
+      {!session && validationError && <div className="error" role="alert"><span>{validationError}</span><button onClick={() => {setValidation(null); setValidationRetry(n => n + 1);}}>Retry word check</button></div>}
       <div className="console-bottom"><span>{config?.dictionary || 'Connecting to solver API…'} · Fixed opener <strong>{(session?.opener ?? opener).toUpperCase()}</strong></span><div><button className="text-button" disabled={!session} onClick={() => void reveal()}>{revealed ? 'Conceal answer' : 'Reveal answer'}</button><button className="text-button" onClick={reset}>Reset</button></div></div>
       {revealed && <p className="answer">Hidden answer: <strong>{secret.toUpperCase()}</strong></p>}
     </section>
