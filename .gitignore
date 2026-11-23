@@ -4,3 +4,5 @@ wordle_resources/
 *.md
 output/
 *.pyc
+*.gz
+*.tgz

@@ -157,7 +157,9 @@ def summarize(directory):
         row['mean_guesses_including_recovery'] = (mean(g['total_guesses_until_solved'] for g in completed_recovery)
                                                 if len(completed_recovery) == len(games) else '')
         row['recovery_planning_seconds'] = sum(t['seconds'] for g in games for t in g.get('recovery_turns', []))
-        row['total_official_elapsed_seconds'] = sum(g.get('official_elapsed_seconds', 0) for g in games)
+        row['total_official_elapsed_seconds'] = (sum(g.get('official_elapsed_seconds', 0) for g in games)
+                                                  if all(g.get('official_elapsed_seconds') is not None for g in games) else '')
+        row['timing_origin'] = 'original_run_reused' if any('reused_from_condition' in g for g in games) else 'current_run'
         row['measurement_seconds'] = sum(t.get('measurement_seconds', 0) for t in turns)
         row['mean_expected_information_bits'] = mean(t['expected_information_bits'] for t in turns) if all('expected_information_bits' in t for t in turns) else ''
         for guess in range(1, max(s['budget'] for s in manifest['conditions'].values()) + 1):
