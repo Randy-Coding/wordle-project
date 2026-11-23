@@ -1,0 +1,178 @@
+WORDLE LAB — SETUP AND DEPLOYMENT
+
+STATUS
+Source and tests are written. No installs, tests, builds, servers, Git
+commands, experiments or deployments were executed by the assistant, as
+required by WEBAPP_SPEC.md. Run the checks below before presenting.
+No public endpoint has been configured or verified.
+
+ARCHITECTURE AND ADAPTER
+Vercel hosts web/ assets only. The browser calls the homelab API directly.
+FastAPI uses one Uvicorn process and a bounded background thread pool,
+independent of batch research. Keep --workers 1: jobs/sessions are in memory.
+The adapter uses existing State.observe, feedback, EntropySolver,
+ExpectimaxSolver and SearchConfig. The secret is used only by the game
+environment after choose(state, legal); no algorithm source is changed.
+Each board retains its solver and RNG. Failed computations operate on copies
+so retry does not advance the persistent RNG. Root diagnostics are omitted.
+STARE consumes one turn, has no solver value, and has zero planning time.
+
+Preset demo-10 is PROVISIONAL: depth 1, 10 rollouts per unfinished leaf,
+100 planner actions, existing 50/50 sampling, seed 0. Confirm this preset
+before freezing the final presentation. Entropy evaluates all legal guesses.
+Budgets: 3/4/6. Only the original 2,315-word five-letter dictionary is exposed.
+
+REQUIREMENTS
+Python 3.12 and Node.js 22 LTS. The backend needs this ignored resource:
+  wordle_resources/wordle_repo/math/data/shared/words/mystery.txt
+Supply it separately on the homelab. Startup checks for 2,315 words and STARE.
+Do not ship research output, archives or dictionary resources to Vercel.
+This handoff is .txt because the existing repository ignores Markdown files.
+
+LOCAL WINDOWS POWERSHELL
+From C:\Users\TheDo\Desktop\git\wordle-project:
+
+  py -3.12 -m venv .venv
+  .\.venv\Scripts\python.exe -m pip install -r server/requirements-dev.txt
+  .\.venv\Scripts\python.exe -m unittest discover -s server/tests -v
+  .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+  .\.venv\Scripts\python.exe -m uvicorn server.app:app --host 127.0.0.1 --port 8000 --workers 1
+
+In a second terminal:
+
+  cd C:\Users\TheDo\Desktop\git\wordle-project\web
+  Copy-Item .env.example .env.local
+  npm install
+  npm run check
+  npm run build
+  npm run dev
+
+Open http://localhost:5173. Blank answer means random. Enter a legal answer
+to choose it; input is concealed. Start plays the fixed opener. Next round
+steps once. Play submits rounds after the selected playback interval.
+Leave both processes running for a localhost presentation fallback.
+
+The first npm install creates package-lock.json. Retain it for repeatable
+installs, then use npm ci. No lockfile was generated because installs were
+prohibited. Python requirements have version bounds, not a full lock.
+Vite values are compiled into the bundle; rebuild after .env.local changes.
+
+The Python app does not automatically load .env files. For local overrides,
+set shell environment variables before launching Uvicorn, e.g.:
+  $env:WORDLE_CORS_ORIGINS='http://localhost:5173,http://127.0.0.1:5173'
+If using npm run preview (port 4173), explicitly allow its origin too.
+
+HOMELAB LINUX
+Copy server/, wordle_solver/ and the required dictionary, preserving paths,
+to /home/randy/homelab/wordle-project. Do not stop the ongoing research jobs.
+On randy@homelab:
+
+  cd /home/randy/homelab/wordle-project
+  python3 -m venv .venv
+  .venv/bin/python -m pip install -r server/requirements-dev.txt
+  .venv/bin/python -m unittest discover -s server/tests -v
+  cp server/.env.example server/.env
+
+Edit server/.env. Use exact frontend origins, without trailing slashes:
+  WORDLE_CORS_ORIGINS=https://YOUR-PROJECT.vercel.app,http://localhost:5173
+Add a custom frontend origin if used. Preview domains must be explicitly
+allowed; no wildcard. Keep WORDLE_WORKERS=1 initially to limit contention.
+Check port 8000 is free, then install/start the prepared service:
+
+  sudo cp server/wordle-api.service /etc/systemd/system/wordle-api.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now wordle-api
+  systemctl status wordle-api
+  journalctl -u wordle-api -n 50 --no-pager
+  curl http://127.0.0.1:8000/health
+
+The service runs as randy, loads server/.env, binds loopback only, and uses
+Nice=10. No Docker is required. Defaults: 1 compute worker, 6 queued moves,
+20 sessions, 3,600-second inactivity expiry, 4 KiB POST body limit.
+A round reserves capacity for
+every unfinished board atomically. More threads may not improve CPU speed.
+Idle sessions are cleaned lazily on API requests. Active jobs finish one
+move only. Reset ignores old results; the old session expires normally.
+Restarting discards sessions:
+  sudo systemctl restart wordle-api
+
+HTTPS AND PUBLIC ACCESS: STILL TO CHOOSE
+Select an API hostname and HTTPS reverse proxy or tunnel. No DNS, router,
+proxy or tunnel settings have been changed. An HTTPS Vercel page needs an
+HTTPS API URL. The API has no private credentials in the frontend.
+
+server/Caddyfile.example is an optional host-based reverse proxy example.
+Replace its hostname, merge into the existing configuration, validate, then
+reload using your normal Caddy workflow. Do not overwrite unrelated proxy
+configuration. DNS, ports and certificate issuance depend on your setup.
+Caddy must reach loopback on this same host; containerized proxies need a
+separately scoped address. Alternatively, a tunnel can terminate HTTPS and
+forward to http://127.0.0.1:8000.
+
+Before a public demo, choose access/traffic limits. The API has global
+compute and memory bounds, but no authentication or per-client fairness.
+CORS is not authentication. Start with a private audience/network, or use
+your chosen proxy/provider to cap request bodies at 4 KiB, limit concurrent
+clients, and rate-limit session creation and round/retry submissions. An
+initial policy could be 5 creations/minute and 30 round/retry submissions/
+minute per client, adjusted after testing. Do not trust arbitrary forwarded
+IP headers. Provider-specific configuration remains until a proxy is chosen.
+Do not put private tokens in VITE_* values. Proxy login/basic auth may need
+additional browser credential/CORS integration; this client uses ordinary
+unauthenticated requests.
+
+Session IDs are unguessable bearer-style identifiers. Anyone with one can
+inspect its state or call reveal. Conceal is a presentation control, not a
+security boundary. Sessions are temporary, not durable storage.
+
+VERCEL
+After local checks pass, make the source available using your preferred
+repository workflow or Vercel CLI. No Git operations were performed here.
+In Vercel:
+  1. Import the repository; set Root Directory to web.
+  2. Framework: Vite. Build: npm run build. Output: dist.
+  3. Set VITE_API_BASE_URL=https://YOUR-API-HOSTNAME (no /api suffix).
+  4. Deploy. Put the exact resulting frontend origin in the homelab's
+     WORDLE_CORS_ORIGINS and restart wordle-api.
+  5. Redeploy whenever VITE_API_BASE_URL changes.
+Optional CLI from web/ after installing it by your usual method:
+  vercel
+  vercel --prod
+Run only when you intend to deploy. No Vercel API functions are needed.
+web/vercel.json provides build settings. The frontend needs no Python or
+dictionaries. Google Fonts have system font fallbacks when offline.
+
+VERIFICATION
+Written, NOT executed by the assistant:
+  python -m unittest discover -s server/tests -v
+  python -m unittest discover -s tests -v
+  cd web
+  npm run check
+  npm run build
+
+API tests use a tiny isolated dictionary with the real solvers. They cover
+fixed opener, repeated-letter filtering, budgets, terminal board freeze,
+request replay, session isolation, invalid inputs, expiry, CORS, limits,
+and failed-job retry without consuming a turn. They are not benchmarks.
+
+Manual checks after local setup and again from the actual Vercel origin:
+  - Hidden STARE solves every board in one fixed turn, with zero search.
+  - EERIE exercises repeated letters. Step and play a complete game.
+  - Budget 3 freezes each board on success or exhaustion.
+  - Repeated Next clicks/retries add at most one move per board per round.
+  - Pause during thinking finishes current moves without starting another.
+  - Reset during thinking, then start again: old results must not reappear.
+  - Reload during a round restores the tab's session from sessionStorage.
+  - Disconnect/reconnect the API and retry without silently skipping a turn.
+  - Restart the API and reset cleanly after the session-expired error.
+  - Check mobile layout, keyboard controls, reveal, text and symbol cues.
+  - Inspect browser Network for HTTPS and correct CORS headers.
+
+CHANGED FILES
+server/: app.py, engine.py, requirements.txt, requirements-dev.txt,
+.env.example, tests/test_api.py, wordle-api.service, Caddyfile.example,
+README.md.
+web/: package.json, tsconfig.json, index.html, vercel.json, .env.example,
+src/main.tsx, src/style.css, src/vite-env.d.ts, README.md.
+Root: DEPLOYMENT.txt, README.md status section.
+Algorithm source, dictionary data, experiment records and plans untouched.

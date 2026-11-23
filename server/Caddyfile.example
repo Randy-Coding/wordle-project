@@ -1,0 +1,9 @@
+# Replace this hostname with your chosen API hostname. This assumes Caddy
+# runs on the homelab host and can obtain a certificate for this domain.
+wordle-api.example.com {
+    # Choose access/traffic limits before public exposure; see DEPLOYMENT.txt.
+    request_body {
+        max_size 4KB
+    }
+    reverse_proxy 127.0.0.1:8000
+}

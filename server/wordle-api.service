@@ -1,0 +1,18 @@
+[Unit]
+Description=Wordle comparison API
+After=network.target
+
+[Service]
+Type=simple
+User=randy
+WorkingDirectory=/home/randy/homelab/wordle-project
+EnvironmentFile=/home/randy/homelab/wordle-project/server/.env
+ExecStart=/home/randy/homelab/wordle-project/.venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=5
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

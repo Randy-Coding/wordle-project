@@ -6,3 +6,12 @@ output/
 *.pyc
 *.gz
 *.tgz
+node_modules/
+web/dist/
+.vercel/
+.venv/
+.env
+.env.*
+!.env.example
+!.env.*.example
+.pytest_cache/
