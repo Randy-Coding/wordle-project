@@ -1,3 +1,6 @@
 tmp/
+__pycache__/
 wordle_resources/
-PROJECT_INSTRUCTIONS.md
+*.md
+output/
+*.pyc
