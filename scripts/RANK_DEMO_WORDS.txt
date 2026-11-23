@@ -1,0 +1,64 @@
+RANK SAVED DEMONSTRATION WORDS
+
+Run from the repository root. Python standard library only. This script
+does not import or call any solver, run experiments, or change saved runs.
+It sequentially parses selected saved JSON files (including their diagnostic
+payloads), retaining only compact official traces. Disk reading can take
+time on large runs; progress prints every 300 selected files.
+
+Homelab:
+  cd /home/randy/homelab/wordle-project
+  .venv/bin/python scripts/rank_demo_words.py --source output/main --output output/demo_candidates
+  cat output/demo_candidates/shortlist.txt
+
+If the follow-up results also exist:
+  .venv/bin/python scripts/rank_demo_words.py --source output/main output/followup_100 --output output/demo_candidates_combined
+  cat output/demo_candidates_combined/shortlist.txt
+
+Use only source folders that actually exist. Each must contain manifest.json
+and games/. Output must be new/empty and separate from all source runs; use
+a different output name when repeating. You may scan an in-progress run:
+only complete matched three-solver examples enter the ranking. Partially
+written or malformed JSON records are reported; rerun later into a new folder.
+
+Outputs:
+  shortlist.txt    Top 10 positions per budget, retaining boundary ties
+  candidates.csv  All matched examples, sequences, candidate counts and times
+  candidates.json All compact official traces, metadata and source-file paths
+
+Default selection: length 5, 2,315-word dictionaries, fixed STARE, budgets
+3/4/6. Missing budgets are explicitly reported. Never synthesize a smaller
+budget by truncating a win-planner trace. No cross-run or cross-seed pairing.
+--size, --budgets and --top narrow/expand the saved-record selection.
+
+Ranking is lexicographic: mixed win/loss outcomes first, then largest gap
+among successful solve lengths, differing guesses at common active turns,
+different choices after identical observed histories, second-turn diversity,
+and maximum candidate-count gap. Exact metric ties receive equal rank;
+alphabetical/source ordering is only for stable display. Different future
+histories do not establish different decisions from the same state. Only
+observed states appear; this does not evaluate counterfactual choices.
+
+Follow-up entropy traces may be reused rather than freshly timed; that
+provenance is retained. Planning times are descriptive, not ranking criteria
+or controlled runtime comparisons. Recovery is excluded completely. A failed
+game never receives an invented solve length. All-win examples can still
+rank highly if their lengths/paths differ.
+
+Demo checks compare the exact dictionary words, depth 1, 10 rollouts,
+100 actions, seed 0 and saved/current core.py and solvers.py bytes. Override
+the comparison values using --demo-depth, --demo-rollouts, --demo-actions,
+--demo-seed and --demo-dictionary if the website configuration changes.
+These flags ONLY change metadata comparisons, never run a search.
+Batch games often use seed = base seed + answer index, so most promising
+examples may not reproduce with the website's seed 0. Follow-up uses 100
+rollouts rather than the initial demo's 10. Mismatches do not exclude records;
+they are prominent next to the suggestions. Reports never claim a replay
+was verified. Confirm any chosen word/budget in the live app before presenting.
+
+Written tests (not executed by the assistant):
+  python -m unittest discover -s scripts/tests -v
+
+The assistant has not run this analysis or any new solver searches. Existing
+results, algorithms and experiment configuration are unchanged. Choosing a
+dramatic example is for explanation, not evidence of general superiority.
