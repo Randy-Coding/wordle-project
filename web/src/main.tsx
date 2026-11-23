@@ -49,6 +49,7 @@ function App() {
   const [pollNonce, setPollNonce] = useState(0);
   const [humanGuess, setHumanGuess] = useState('');
   const [showHuman, setShowHuman] = useState(true);
+  const [paintedTurns, setPaintedTurns] = useState<Record<string, string>>({});
   const [humanBusy, setHumanBusy] = useState(false);
   const [humanError, setHumanError] = useState('');
   const humanSubmitting = useRef(false);
@@ -64,6 +65,19 @@ function App() {
   const setupKey = `${opener.toLowerCase()}:${answer.toLowerCase()}`;
   const checkedSetup = validation?.key === setupKey ? validation : null;
   const setupValid = !!checkedSetup?.opener_valid && !!checkedSetup.answer_valid;
+  const visibleTurnsKey = session ? `${session.id}:${names.map(name => session.boards[name].moves.length).join(',')}` : '';
+
+  useEffect(() => {
+    if (!session) return;
+    const keys = Object.fromEntries(names.map(name => [name, `${session.id}:${session.boards[name].moves.length}`]));
+    let secondFrame = 0;
+    // Paint the new letters/feedback first, even if a fast evaluation arrived
+    // in the same snapshot. Publish its score after the board has had a paint.
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => setPaintedTurns(keys));
+    });
+    return () => { cancelAnimationFrame(firstFrame); cancelAnimationFrame(secondFrame); };
+  }, [visibleTurnsKey]);
 
   useEffect(() => {
     setValidationError('');
@@ -148,7 +162,12 @@ function App() {
     const version = pendingRound.current ?? s.version;
     pendingRound.current = version;
     try {
-      await api(`/api/sessions/${s.id}/rounds`, { version });
+      const round = await api<{jobs: string[]; session?: Session}>(`/api/sessions/${s.id}/rounds`, { version });
+      if (current !== epoch.current) return;
+      if (round.session) {
+        accept(round.session);
+        setJobs(round.jobs.map(id => ({id, strategy: 'entropy', status: 'pending', error: null})));
+      }
       const snapshot = await api<Session>(`/api/sessions/${s.id}`);
       if (current !== epoch.current) return;
       pendingRound.current = null;
@@ -275,6 +294,7 @@ function App() {
       const board = name === 'human' ? session?.human : session?.boards[name];
       const last = board?.moves.at(-1);
       const forecast = board?.forecast?.after_turn === board?.moves.length ? board?.forecast : null;
+      const boardPainted = paintedTurns[name] === `${session?.id}:${board?.moves.length}`;
       const job = jobs.find(j => j.strategy === name && ['pending', 'running'].includes(j.status));
       const evaluating = !!job || forecast?.status === 'thinking';
       return <article className={`board board-${name}`} key={name}>
@@ -294,7 +314,7 @@ function App() {
           <p role="status">{!session ? 'Start a comparison to join in.' : !board ? 'Update and restart the backend, then reset to play.' : board.solved ? 'You solved it!' : board.failed ? 'No guesses left. Reveal the answer or reset to play again.' : 'Play independently of the solver rounds.'}</p>
         </div> : <>
           <div className="timing"><span>Last planning <strong>{(board?.last_planning_seconds ?? last?.planning_seconds ?? 0).toFixed(3)}s</strong></span><span>Total planning <strong>{(board?.planning_seconds ?? last?.cumulative_seconds ?? 0).toFixed(3)}s</strong></span></div>
-          {board && last && <p className="insight" role="status">{board.solved ? 'Solved.' : board.failed ? 'No guesses left.' : forecast?.status === 'ready' && forecast.selected_value !== undefined ? `${name === 'win' ? `${(forecast.selected_value * 100).toFixed(1)}%` : forecast.selected_value.toFixed(3)} ${forecast.units}.` : forecast?.status === 'failed' ? 'Next-move evaluation failed. Retry to update the estimate.' : evaluating ? 'Evaluating next move…' : 'Current-board estimate unavailable. Update and restart the backend, then reset.'}</p>}
+          {board && last && <p className="insight" role="status">{board.solved ? 'Solved.' : board.failed ? 'No guesses left.' : forecast?.status === 'ready' && forecast.selected_value !== undefined ? boardPainted ? `${name === 'win' ? `${(forecast.selected_value * 100).toFixed(1)}%` : forecast.selected_value.toFixed(3)} ${forecast.units}.` : 'Updating estimate…' : forecast?.status === 'failed' ? 'Next-move evaluation failed. Retry to update the estimate.' : evaluating ? 'Evaluating next move…' : 'Current-board estimate unavailable. Update and restart the backend, then reset.'}</p>}
         </>}
       </article>;
     })}</section>

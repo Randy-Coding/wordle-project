@@ -13,6 +13,10 @@ main { padding-bottom: 2rem; }
 .human-entry button { padding-inline: 12px; }
 .human-controls p { font-size: .8rem; color: #526176; line-height: 1.6; margin: 12px 0 0; }
 .human-controls #human-error { color: #9c3320; }
+.human-toggle { display: inline-flex; flex-direction: row; align-items: center; gap: 9px; cursor: pointer; font-size: .875rem; color: #172337; white-space: nowrap; }
+.human-toggle input { width: 18px; height: 18px; margin: 0; accent-color: #172b43; cursor: pointer; }
+.boards-without-human { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.boards-without-human .tile { width: clamp(32px, 3vw, 48px); height: 48px; }
 @media (max-width: 1250px) {
   .boards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tile { width: 44px; height: 44px; }
@@ -22,4 +26,12 @@ main { padding-bottom: 2rem; }
   .boards { grid-template-columns: 1fr; }
   .tile { width: 48px; height: 48px; }
   .objective { min-height: 0; }
+}
+@media (max-width: 1050px) {
+  .boards-without-human { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .boards-without-human .tile { width: 44px; height: 44px; }
+}
+@media (max-width: 760px) {
+  .boards-without-human { grid-template-columns: 1fr; }
+  .boards-without-human .tile { width: 48px; height: 48px; }
 }
