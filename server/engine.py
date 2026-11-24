@@ -1,7 +1,8 @@
 """In-memory demo coordinator. No experiment runner or algorithm changes."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, field
+import multiprocessing as mp
 from secrets import choice, token_urlsafe
 from threading import RLock
 from time import monotonic
@@ -19,6 +20,11 @@ PRESETS = {'demo-10': dict(depth=1, rollouts=10, action_limit=100, seed=0),
 # Keep the existing API key for frontend/session compatibility.
 UNITS = {'entropy': 'estimated information + completion score', 'guesses': 'estimated guesses to solve',
          'win': 'estimated success probability'}
+
+
+def _choose_in_process(solver, state, legal):
+    """Return the decision and advanced RNG state from a CPU worker."""
+    return solver.choose(state, legal), solver
 
 
 class ApiError(Exception):
@@ -41,7 +47,7 @@ class Board:
 
 
 class Engine:
-    def __init__(self, legal, workers=1, queue=6, max_sessions=20, ttl=3600):
+    def __init__(self, legal, workers=1, queue=6, max_sessions=20, ttl=3600, processes=False):
         if not 1 <= workers <= 4 or not 3 <= workers + queue <= 30 or not 1 <= max_sessions <= 100 or not 60 <= ttl <= 86400:
             raise ValueError('Use 1–4 workers, capacity 3–30, 1–100 sessions and TTL 60–86400 seconds.')
         self.dictionaries = legal if isinstance(legal, dict) else {'original': legal}
@@ -49,6 +55,8 @@ class Engine:
             raise ValueError('At least one nonempty dictionary is required.')
         self.legal = self.dictionaries.get('original', next(iter(self.dictionaries.values())))
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='demo')
+        self.compute_pool = (ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context('spawn'))
+                             if processes else None)
         self.capacity = workers + queue
         self.max_sessions, self.ttl = max_sessions, ttl
         self.sessions, self.jobs = {}, {}
@@ -56,6 +64,13 @@ class Engine:
 
     def close(self):
         self.pool.shutdown(wait=True, cancel_futures=True)
+        if self.compute_pool:
+            self.compute_pool.shutdown(wait=True, cancel_futures=True)
+
+    def _choose(self, solver, state, legal):
+        if self.compute_pool is None:
+            return solver.choose(state, legal), solver
+        return self.compute_pool.submit(_choose_in_process, solver, state, legal).result()
 
     def _clean(self):
         now = monotonic()
@@ -257,8 +272,12 @@ class Engine:
                     cached = board.next_decision
                     solver = deepcopy(board.next_solver if cached is not None else board.solver)
             if phase == 'move':
-                decision = (Decision(s['opener'], {}, 0.0) if forced else
-                            cached if cached is not None else solver.choose(state, s['legal']))
+                if forced:
+                    decision = Decision(s['opener'], {}, 0.0)
+                elif cached is not None:
+                    decision = cached
+                else:
+                    decision, solver = self._choose(solver, state, s['legal'])
                 with self.lock:
                     if j['session'] not in self.sessions:
                         return
@@ -276,7 +295,7 @@ class Engine:
                 state = board.state
             # One additional decision only, using the visible board's belief state.
             # No feedback is applied and no further forecast is scheduled.
-            decision = solver.choose(state, s['legal'])
+            decision, solver = self._choose(solver, state, s['legal'])
             value = decision.values[decision.guess]
             with self.lock:
                 if j['session'] not in self.sessions:

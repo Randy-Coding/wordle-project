@@ -53,9 +53,9 @@ def create_app(engine=None):
                 raise RuntimeError('Demo requires the original 2,315 answers including STARE.')
             if len(expanded) != 12972 or not set(original) <= set(expanded):
                 raise RuntimeError('Expanded demo requires 12,972 words including all original answers.')
-            app.state.engine = Engine({'original': original, 'expanded': expanded}, workers=int(os.getenv('WORDLE_WORKERS', '1')),
+            app.state.engine = Engine({'original': original, 'expanded': expanded}, workers=int(os.getenv('WORDLE_WORKERS', '3')),
                 queue=int(os.getenv('WORDLE_QUEUE', '6')), max_sessions=int(os.getenv('WORDLE_MAX_SESSIONS', '20')),
-                ttl=int(os.getenv('WORDLE_TTL_SECONDS', '3600')))
+                ttl=int(os.getenv('WORDLE_TTL_SECONDS', '3600')), processes=True)
         else:
             app.state.engine = engine
         try:
