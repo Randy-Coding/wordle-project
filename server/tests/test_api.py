@@ -42,6 +42,27 @@ class ApiTests(unittest.TestCase):
         self.assertIsInstance(solver, ExpectimaxSolver)
         self.assertEqual(solver.objective, 'information')
 
+    def test_delete_releases_capacity_and_is_idempotent(self):
+        self.engine.max_sessions = 1
+        session = self.create()
+        url = f"/api/sessions/{session['id']}"
+        self.assertEqual(self.client.delete(url).status_code, 200)
+        self.assertEqual(self.client.delete(url).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertNotIn(session['id'], self.engine.sessions)
+        self.create()
+
+    def test_deleted_pending_job_is_discarded(self):
+        session = self.create()
+        sid = session['id']
+        jid = 'pending-deletion-test'
+        self.engine.jobs[jid] = dict(id=jid, session=sid, strategy='win', status='pending')
+        self.engine.sessions[sid]['jobs'].append(jid)
+        self.engine.delete(sid)
+        self.assertIn(jid, self.engine.jobs)
+        self.engine._run(jid)
+        self.assertNotIn(jid, self.engine.jobs)
+
     def test_replay_opener_filtering_and_budget(self):
         s = self.create(budget=3)
         self.assertNotIn('answer', s)

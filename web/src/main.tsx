@@ -31,6 +31,13 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   return response.json();
 }
 
+async function deleteSession(id: string): Promise<void> {
+  const response = await fetch(`${apiBase}/api/sessions/${encodeURIComponent(id)}`, {
+    method: 'DELETE', signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok && response.status !== 404) throw new Error('Could not release the old session. Retry before starting another comparison.');
+}
+
 function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -61,6 +68,13 @@ function App() {
   const pendingRound = useRef<number | null>(null);
   const failedCreate = useRef(false);
   const sessionRef = useRef<Session | null>(null);
+  const abandonedSessions = useRef(new Set<string>());
+  async function releaseAbandonedSessions() {
+    for (const id of [...abandonedSessions.current]) {
+      await deleteSession(id);
+      abandonedSessions.current.delete(id);
+    }
+  }
   const working = jobs.some(j => j.status === 'pending' || j.status === 'running');
   const failed = jobs.some(j => j.status === 'failed');
   const done = !!session && names.every(n => session.boards[n].solved || session.boards[n].failed);
@@ -186,6 +200,8 @@ function App() {
   }, [playing, busy, working, failed, done, error, session, delay]);
 
   function reset() {
+    const previousId = sessionRef.current?.id ?? sessionStorage.getItem('wordle-session');
+    if (previousId) abandonedSessions.current.add(previousId);
     epoch.current++; submitting.current = false; pendingRound.current = null;
     failedCreate.current = false;
     humanSubmitting.current = false;
@@ -194,6 +210,10 @@ function App() {
     setPlaying(false); setBusy(false); setJobs([]); setError('');
     setRevealed(false); setSecret(''); accept(null);
     sessionStorage.removeItem('wordle-session');
+    const resetEpoch = epoch.current;
+    void releaseAbandonedSessions().catch(() => {
+      if (resetEpoch === epoch.current) setError('Could not release the previous session. Start comparison will retry cleanup.');
+    });
   }
 
   async function start() {
@@ -201,8 +221,15 @@ function App() {
     submitting.current = true; setBusy(true); setError('');
     const current = epoch.current;
     try {
-      const s = await api<Session>('/api/sessions', {answer: answer.trim() || null, budget, preset: 'demo-10', opener});
+      // Do not create another stored session until known abandoned ones are released.
+      await releaseAbandonedSessions();
       if (current !== epoch.current) return;
+      const s = await api<Session>('/api/sessions', {answer: answer.trim() || null, budget, preset: 'demo-10', opener});
+      if (current !== epoch.current) {
+        abandonedSessions.current.add(s.id);
+        await releaseAbandonedSessions();
+        return;
+      }
       accept(s); sessionStorage.setItem('wordle-session', s.id);
       failedCreate.current = false;
       // Start always presents the shared, non-search opening round.

@@ -63,7 +63,16 @@ class Engine:
     def _delete(self, sid):
         session = self.sessions.pop(sid)
         for jid in session['jobs']:
-            self.jobs.pop(jid, None)
+            job = self.jobs.get(jid)
+            # Retain in-flight entries for queue accounting until workers exit.
+            if job and job['status'] not in ('pending', 'running'):
+                self.jobs.pop(jid, None)
+
+    def delete(self, sid):
+        with self.lock:
+            if sid in self.sessions:
+                self._delete(sid)
+            return {'deleted': True}
 
     def _session(self, sid):
         self._clean()
@@ -219,9 +228,14 @@ class Engine:
             return self.job(jid)
 
     def _run(self, jid):
+        j = None
         try:
             with self.lock:
-                j = self.jobs[jid]
+                j = self.jobs.get(jid)
+                if j is None:
+                    return
+                if j['session'] not in self.sessions:
+                    return
                 j['status'] = 'running'
                 s = self.sessions[j['session']]
                 name = j['strategy']
@@ -237,10 +251,14 @@ class Engine:
                 decision = (Decision(s['opener'], {}, 0.0) if forced else
                             cached if cached is not None else solver.choose(state, self.legal))
                 with self.lock:
+                    if j['session'] not in self.sessions:
+                        return
                     move = self._apply_move(s, board, name, decision, solver, forced, counted=cached is not None)
                     # A failed forecast retry resumes here, never applies this move twice.
                     j.update(move=move, phase='forecast')
             with self.lock:
+                if j['session'] not in self.sessions:
+                    return
                 if board.solved or board.failed:
                     j.update(status='complete', error=None)
                     return
@@ -252,6 +270,8 @@ class Engine:
             decision = solver.choose(state, self.legal)
             value = decision.values[decision.guess]
             with self.lock:
+                if j['session'] not in self.sessions:
+                    return
                 # Cache only the selected action, not diagnostic trees/root scores.
                 board.next_decision = Decision(decision.guess, {decision.guess: value}, decision.seconds)
                 board.next_solver = solver
@@ -265,7 +285,13 @@ class Engine:
             import logging
             logging.exception('Demo move failed')
             with self.lock:
+                if j is None or j['session'] not in self.sessions:
+                    return
                 if j.get('phase') == 'forecast':
                     board.forecast = dict(status='failed', after_turn=len(board.moves))
                 j.update(status='failed', error=('Next-move evaluation failed. Retry to update the estimate.'
                          if j.get('phase') == 'forecast' else 'Move computation failed. Retry this move or reset.'))
+        finally:
+            with self.lock:
+                if j is not None and j['session'] not in self.sessions:
+                    self.jobs.pop(jid, None)

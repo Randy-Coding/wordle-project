@@ -66,7 +66,7 @@ def create_app(engine=None):
     if '*' in origins:
         raise RuntimeError('Configure exact CORS origins; wildcard is not supported.')
     app.add_middleware(CORSMiddleware, allow_origins=origins,
-                       allow_methods=['GET', 'POST'], allow_headers=['Content-Type'])
+                       allow_methods=['GET', 'POST', 'DELETE'], allow_headers=['Content-Type'])
 
     @app.exception_handler(ApiError)
     async def api_error(request, error):
@@ -97,6 +97,10 @@ def create_app(engine=None):
     @app.get('/api/sessions/{sid}')
     def snapshot(sid: str, request: Request, reveal: bool = False):
         return request.app.state.engine.snapshot(sid, reveal)
+
+    @app.delete('/api/sessions/{sid}')
+    def delete_session(sid: str, request: Request):
+        return request.app.state.engine.delete(sid)
 
     @app.post('/api/sessions/{sid}/rounds')
     def rounds(sid: str, body: RoundInput, request: Request):
