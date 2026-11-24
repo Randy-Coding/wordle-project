@@ -171,7 +171,7 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn('guess', current['forecast'])
         for name, visible in snapshot['boards'].items():
             if visible['candidates'] == 1:
-                self.assertEqual(visible['forecast']['selected_value'], 0 if name == 'entropy' else 1)
+                self.assertEqual(visible['forecast']['selected_value'], 1)
         cached_guess, cached_seconds = board.next_decision.guess, board.next_decision.seconds
         self.wait(self.client.post(url + '/rounds', json={'version': 1}).json()['jobs'])
         # The second move is played directly from cache; another call is made

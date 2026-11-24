@@ -123,7 +123,9 @@ class ExpectimaxSolver:
                 if guess == answer:
                     rollout_lengths[count] = rollout_lengths.get(count, 0) + 1
                     if objective == 'information':
-                        return log2(initial_count)
+                        # One explicit completion point distinguishes winning
+                        # from merely reducing the candidate set to one.
+                        return log2(initial_count) + 1.0
                     return float(-count if objective == 'guesses' else 1)
                 pattern = feedback(guess, answer)
                 words = tuple(w for w in words if feedback(guess, w) == pattern)
@@ -138,7 +140,7 @@ class ExpectimaxSolver:
                 return 0.0
             if len(words) == 1:
                 if objective == 'information':
-                    return 0.0
+                    return 1.0  # A budgeted guess submits the identified answer.
                 return -1.0 if objective == 'guesses' else 1.0
             key = (words, budget if objective != 'guesses' else 0, depth)
             if key not in memo:
@@ -153,7 +155,7 @@ class ExpectimaxSolver:
                                            successes=sum(x == 1 for x in samples) if objective == 'win' else None))
                 else:
                     memo[key] = max(score(words, budget, depth, g, groups)
-                                    for g, groups in available(words))
+                                    for g, groups in decision_actions(words, budget))
             return memo[key]
 
         def score(words, budget, depth, guess, groups):
@@ -165,15 +167,28 @@ class ExpectimaxSolver:
                 future = 0.0 if solved else value(group, budget - 1, depth - 1)
                 reward = -1.0 + future if objective == 'guesses' else (1.0 if solved else future)
                 if objective == 'information':
-                    reward = log2(len(words) / len(group)) + future
+                    reward = log2(len(words) / len(group)) + (1.0 if solved else future)
                 total += len(group) / len(words) * reward
             return total
 
+        def decision_actions(words, budget):
+            if objective == 'information' and budget == 1:
+                # With uniform answers every candidate has the same immediate
+                # success probability; information breaks the candidate ties.
+                candidates = sorted(words)
+                if config.action_limit is not None and len(candidates) > config.action_limit:
+                    candidates = sorted(rng.sample(candidates, config.action_limit))
+                choices = [(g, partition(words, g)) for g in candidates]
+                action_samples.append(dict(candidates=words, sampled=candidates,
+                                           evaluated=candidates, final_answer_only=True))
+                return choices
+            return available(words)
+
         if len(state.candidates) == 1:
             word = state.candidates[0]
-            return Decision(word, {word: -1.0 if objective == 'guesses' else 0.0 if objective == 'information' else 1.0}, perf_counter() - start)
+            return Decision(word, {word: -1.0 if objective == 'guesses' else 1.0}, perf_counter() - start)
         values = {g: score(state.candidates, state.remaining, config.depth, g, groups)
-                  for g, groups in available(state.candidates)}
+                  for g, groups in decision_actions(state.candidates, state.remaining)}
         return Decision(select(values, state.candidates), values, perf_counter() - start,
                         rollout_count, evaluations,
                         dict(action_samples=action_samples, leaves=leaf_stats,

@@ -16,7 +16,7 @@ STRATEGIES = {
 }
 PRESETS = {'demo-10': dict(depth=1, rollouts=10, action_limit=100, seed=0)}
 # Keep the existing API key for frontend/session compatibility.
-UNITS = {'entropy': 'estimated bits gained within remaining budget', 'guesses': 'estimated guesses to solve',
+UNITS = {'entropy': 'estimated information + completion score', 'guesses': 'estimated guesses to solve',
          'win': 'estimated success probability'}
 
 

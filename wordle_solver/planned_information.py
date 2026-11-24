@@ -26,10 +26,11 @@ def prepare_manifest(source, output, workers, depth, rollouts):
     for name in filenames:
         digest.update(Path(__file__).with_name(name).read_bytes())
     manifest = dict(schema_version=2, conditions=specs, settings=settings,
-        objective='information', score_units='expected cumulative bits through remaining game budget',
+        objective='information', objective_version=2,
+        score_units='expected cumulative bits plus one completion point for a budgeted correct guess',
         information_horizon='remaining game budget',
         continuation='random compatible guesses; same policy as other planners',
-        interpretation='Identifying the answer earns all available information even before it is guessed. No speed reward or entropy rollout policy.',
+        interpretation='Information plus explicit completion reward; final decision restricted to candidates. Random-compatible rollouts submit the secret to earn completion. Not pure Shannon entropy and not a lexicographic win objective.',
         source_run=str(source.resolve()),
         source_manifest_sha256=hashlib.sha256((source/'manifest.json').read_bytes()).hexdigest(),
         code_sha256=digest.hexdigest())
@@ -87,7 +88,7 @@ def run(source, output, args):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sources',type=Path,nargs='+',default=[Path('output/followup_100'),Path('output/lengths_100'),Path('output/tricky_words')])
-    parser.add_argument('--output',type=Path,default=Path('output/planned_information'))
+    parser.add_argument('--output',type=Path,default=Path('output/planned_information_v2'))
     parser.add_argument('--workers',type=positive,default=6)
     parser.add_argument('--depth',type=positive,default=1)
     parser.add_argument('--rollouts',type=positive,default=100)
