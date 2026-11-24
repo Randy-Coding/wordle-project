@@ -47,10 +47,13 @@ def create_app(engine=None):
     @asynccontextmanager
     async def lifespan(app):
         if engine is None:
-            legal = load_dictionary(Path(os.getenv('WORDLE_DICTIONARY', str(ROOT / 'wordle_resources/wordle_repo/math/data/shared/words/mystery.txt'))), 5, None, 0)
-            if len(legal) != 2315 or 'stare' not in legal:
+            original = load_dictionary(Path(os.getenv('WORDLE_DICTIONARY', str(ROOT / 'wordle_resources/wordle_repo/math/data/shared/words/mystery.txt'))), 5, None, 0)
+            expanded = load_dictionary(Path(os.getenv('WORDLE_EXPANDED_DICTIONARY', str(ROOT / 'wordle_resources/wordle_repo/math/data/shared/words/guess.txt'))), 5, None, 0)
+            if len(original) != 2315 or 'stare' not in original:
                 raise RuntimeError('Demo requires the original 2,315 answers including STARE.')
-            app.state.engine = Engine(legal, workers=int(os.getenv('WORDLE_WORKERS', '1')),
+            if len(expanded) != 12972 or not set(original) <= set(expanded):
+                raise RuntimeError('Expanded demo requires 12,972 words including all original answers.')
+            app.state.engine = Engine({'original': original, 'expanded': expanded}, workers=int(os.getenv('WORDLE_WORKERS', '1')),
                 queue=int(os.getenv('WORDLE_QUEUE', '6')), max_sessions=int(os.getenv('WORDLE_MAX_SESSIONS', '20')),
                 ttl=int(os.getenv('WORDLE_TTL_SECONDS', '3600')))
         else:
@@ -78,7 +81,11 @@ def create_app(engine=None):
 
     @app.get('/api/config')
     def config(request: Request):
-        return dict(dictionary='Original Wordle · 2,315 answers', word_length=5, opener='stare',
+        dictionaries={key: dict(label=('Original Wordle' if key == 'original' else 'Expanded dictionary'),
+                                size=len(words))
+                      for key,words in request.app.state.engine.dictionaries.items()}
+        return dict(dictionary='Original Wordle · 2,315 answers', dictionaries=dictionaries,
+                    word_length=5, opener='stare',
                     current_board_estimates=True,
                     budgets=[3, 4, 6], presets=PRESETS, strategies=STRATEGIES,
                     preset_note='Provisional demo settings; confirm before the final presentation.',
@@ -86,11 +93,13 @@ def create_app(engine=None):
 
     @app.post('/api/sessions')
     def create(body: SessionInput, request: Request):
-        return request.app.state.engine.create(body.answer, body.budget, body.preset, body.opener)
+        return request.app.state.engine.create(body.answer, body.budget, body.preset, body.opener, body.dictionary)
 
     @app.post('/api/validate-setup')
     def validate_setup(body: SetupInput, request: Request):
-        legal = request.app.state.engine.legal
+        legal = request.app.state.engine.dictionaries.get(body.dictionary)
+        if legal is None:
+            raise ApiError(422, 'Choose a supported dictionary.')
         return dict(opener_valid=body.opener.lower() in legal,
                     answer_valid=body.answer is None or body.answer.lower() in legal)
 
@@ -127,12 +136,14 @@ class SessionInput(BaseModel):
     budget: int = Field(default=6, strict=True)
     preset: str = Field(default='demo-100', max_length=32)
     opener: str = Field(default='stare', min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
+    dictionary: str = Field(default='original', max_length=32)
 
 
 class SetupInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     opener: str = Field(min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
     answer: str | None = Field(default=None, min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
+    dictionary: str = Field(default='original', max_length=32)
 
 
 class RoundInput(BaseModel):

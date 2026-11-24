@@ -44,7 +44,10 @@ class Engine:
     def __init__(self, legal, workers=1, queue=6, max_sessions=20, ttl=3600):
         if not 1 <= workers <= 4 or not 3 <= workers + queue <= 30 or not 1 <= max_sessions <= 100 or not 60 <= ttl <= 86400:
             raise ValueError('Use 1–4 workers, capacity 3–30, 1–100 sessions and TTL 60–86400 seconds.')
-        self.legal = legal
+        self.dictionaries = legal if isinstance(legal, dict) else {'original': legal}
+        if not self.dictionaries or any(not words for words in self.dictionaries.values()):
+            raise ValueError('At least one nonempty dictionary is required.')
+        self.legal = self.dictionaries.get('original', next(iter(self.dictionaries.values())))
         self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='demo')
         self.capacity = workers + queue
         self.max_sessions, self.ttl = max_sessions, ttl
@@ -83,24 +86,28 @@ class Engine:
         session['touched'] = monotonic()
         return session
 
-    def create(self, answer=None, budget=6, preset='demo-100', opener='stare'):
+    def create(self, answer=None, budget=6, preset='demo-100', opener='stare', dictionary='original'):
         with self.lock:
             self._clean()
             if len(self.sessions) >= self.max_sessions:
                 raise ApiError(503, 'Demo is busy. Try again after an existing session expires.')
             if preset not in PRESETS or budget not in (3, 4, 6):
                 raise ApiError(422, 'Choose a supported preset and budget.')
+            if dictionary not in self.dictionaries:
+                raise ApiError(422, 'Choose a supported dictionary.')
+            legal = self.dictionaries[dictionary]
             opener = opener.lower().strip()
-            if opener not in self.legal:
-                raise ApiError(422, 'Opener must be in the original five-letter answer dictionary.')
-            answer = answer.lower().strip() if answer else choice(self.legal)
-            if answer not in self.legal:
-                raise ApiError(422, 'Answer must be in the original five-letter answer dictionary.')
+            if opener not in legal:
+                raise ApiError(422, 'Opener must be in the selected dictionary.')
+            answer = answer.lower().strip() if answer else choice(legal)
+            if answer not in legal:
+                raise ApiError(422, 'Answer must be in the selected dictionary.')
             config = SearchConfig(**PRESETS[preset])
             sid = token_urlsafe(24)
             self.sessions[sid] = dict(answer=answer, budget=budget, preset=preset, opener=opener,
-                version=0, rounds={}, jobs=[], human=Board(State(self.legal, budget), None), touched=monotonic(), boards={
-                    name: Board(State(self.legal, budget),
+                dictionary=dictionary, legal=legal, version=0, rounds={}, jobs=[],
+                human=Board(State(legal, budget), None), touched=monotonic(), boards={
+                    name: Board(State(legal, budget),
                                 ExpectimaxSolver('information' if name == 'entropy' else name, config))
                     for name in STRATEGIES})
             self._human_move(self.sessions[sid], opener, fixed=True)
@@ -123,8 +130,8 @@ class Engine:
             s = self._session(sid)
             board = s['human']
             guess = guess.lower()
-            if guess not in self.legal:
-                raise ApiError(422, 'Use a word from the original 2,315-answer dictionary.')
+            if guess not in s['legal']:
+                raise ApiError(422, 'Use a word from the selected dictionary.')
             # Version is the number of human moves already observed by the client.
             if 1 <= version < len(board.moves) and board.moves[version]['guess'] == guess:
                 return self.snapshot(sid)
@@ -139,6 +146,7 @@ class Engine:
         with self.lock:
             s = self._session(sid)
             result = dict(id=sid, version=s['version'], budget=s['budget'], preset=s['preset'], opener=s['opener'],
+                dictionary=s['dictionary'], dictionary_size=len(s['legal']),
                 human=dict(moves=deepcopy(s['human'].moves), candidates=len(s['human'].state.candidates),
                            solved=s['human'].solved, failed=s['human'].failed),
                 boards={name: dict(moves=deepcopy(b.moves), candidates=len(b.state.candidates),
@@ -250,7 +258,7 @@ class Engine:
                     solver = deepcopy(board.next_solver if cached is not None else board.solver)
             if phase == 'move':
                 decision = (Decision(s['opener'], {}, 0.0) if forced else
-                            cached if cached is not None else solver.choose(state, self.legal))
+                            cached if cached is not None else solver.choose(state, s['legal']))
                 with self.lock:
                     if j['session'] not in self.sessions:
                         return
@@ -268,7 +276,7 @@ class Engine:
                 state = board.state
             # One additional decision only, using the visible board's belief state.
             # No feedback is applied and no further forecast is scheduled.
-            decision = solver.choose(state, self.legal)
+            decision = solver.choose(state, s['legal'])
             value = decision.values[decision.guess]
             with self.lock:
                 if j['session'] not in self.sessions:

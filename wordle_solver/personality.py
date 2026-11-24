@@ -1,4 +1,4 @@
-"""Run demo-matched seed-zero games and find explainable planner disagreements."""
+"""Run fixed-seed demo games and find explainable planner disagreements."""
 import argparse
 import csv
 import hashlib
@@ -15,7 +15,7 @@ def demo_task(task):
     feedback.cache_clear()
     game = play(solver, words, answer, 6, SearchConfig(**settings), 'stare', False)
     game.update(condition='L5_N2315_B6', solver=solver, answer=answer,
-                repeat=0, search_seed=0)
+                repeat=0, search_seed=settings['seed'])
     atomic_json(Path(destination), game)
     return f'{answer.upper()} {solver}: {"solved" if game["solved"] else "failed"}, {len(game["turns"])} guesses'
 
@@ -28,8 +28,7 @@ def prepare_demo(args, parser):
     if len(words) != 2315 or 'stare' not in words:
         parser.error('Use the demo dictionary: 2,315 original answers including STARE')
     settings = dict(PRESETS['demo-100'])
-    if settings['seed'] != 0:
-        parser.error('Demo preset no longer uses seed 0; check backend configuration')
+    settings['seed'] = args.seed
     answers = tuple(w.lower() for w in args.words) if args.words else words
     if len(set(answers)) != len(answers) or not set(answers) <= set(words):
         parser.error('--words must be distinct words in the demo dictionary')
@@ -74,13 +73,16 @@ def main():
     parser.add_argument('--base', type=Path, default=Path('output/followup_100'))
     parser.add_argument('--information', type=Path, default=Path('output/planned_information_v2/followup_100'))
     parser.add_argument('--opponent', choices=['win', 'guesses'], default='win')
-    parser.add_argument('--output', type=Path, default=Path('output/personality_demo_seed0_100'))
-    parser.add_argument('--saved-only', action='store_true', help='Only inspect saved games; require budget 6 and seed 0')
+    parser.add_argument('--output', type=Path, help='Default: separate folder for selected seed and opponent')
+    parser.add_argument('--seed', type=int, default=879, help='Same search seed for every word (default: 879)')
+    parser.add_argument('--saved-only', action='store_true', help='Only inspect saved games matching budget 6 and --seed')
     parser.add_argument('--dictionary', type=Path, default=Path('wordle_resources/wordle_repo/math/data/shared/words/mystery.txt'))
     parser.add_argument('--words', nargs='+', help='Optional small selection; default tests all 2,315 demo answers')
     parser.add_argument('--workers', type=int, default=1)
     parser.add_argument('--top', type=int, default=25)
     args = parser.parse_args()
+    if args.output is None:
+        args.output = Path(f'output/personality_demo_seed{args.seed}_100_{args.opponent}')
     if args.workers < 1:
         parser.error('--workers must be positive')
     if not args.saved_only:
@@ -96,7 +98,7 @@ def main():
             continue
         info = json.loads(file.read_text(encoding='utf-8'))
         other = json.loads(other_path.read_text(encoding='utf-8'))
-        if not info['condition'].endswith('_B6') or any(g.get('search_seed') != 0 for g in (info, other)):
+        if not info['condition'].endswith('_B6') or any(g.get('search_seed') != args.seed for g in (info, other)):
             continue
         if any(info.get(key) != other.get(key) for key in ('condition', 'answer', 'repeat')):
             raise ValueError(f'Mismatched games: {file} and {other_path}')
@@ -137,7 +139,7 @@ def main():
             writer.writeheader()
             writer.writerows(results)
     report = ['# Planner personality examples',
-        f'Compared information v2 against {args.opponent}: {matched} matched games; {len(results)} first disagreements. Budget 6; search seed 0 for every game.',
+        f'Compared information v2 against {args.opponent}: {matched} matched games; {len(results)} first disagreements. Budget 6; search seed {args.seed} for every game.',
         'Ranked first by strict opposing preferences on the same two guesses, then different win/loss outcomes, then turn-count difference.',
         'Scores are sampled estimates in different units. A different eventual outcome illustrates a case; it does not prove one decision was safer.',
         'Information v2 scores information plus completion. Win scores probability within budget; guesses scores negative expected guess cost.',

@@ -6,9 +6,9 @@ type Name = 'entropy' | 'guesses' | 'win';
 type Move = { guess: string; feedback: number[]; turn: number; candidates: number; remaining: number; planning_seconds: number; cumulative_seconds: number; selected_value: number | null; units: string; fixed_opener: boolean; solved: boolean; failed: boolean };
 type Forecast = { status: 'thinking' | 'ready' | 'failed'; after_turn: number; selected_value?: number; units?: string; planning_seconds?: number };
 type Board = { moves: Move[]; candidates: number; solved: boolean; failed: boolean; forecast?: Forecast | null; planning_seconds?: number; last_planning_seconds?: number };
-type Session = { id: string; version: number; budget: number; preset: string; opener?: string; boards: Record<Name, Board>; human?: Board; jobs: string[]; answer?: string };
+type Session = { id: string; version: number; budget: number; preset: string; opener?: string; dictionary?: string; dictionary_size?: number; boards: Record<Name, Board>; human?: Board; jobs: string[]; answer?: string };
 type Job = { id: string; strategy: Name; status: 'pending' | 'running' | 'complete' | 'failed'; error: string | null };
-type Config = { dictionary: string; opener: string; budgets: number[]; presets: Record<string, {depth: number; rollouts: number; action_limit: number; seed: number}>; preset_note: string };
+type Config = { dictionary: string; dictionaries?: Record<string, {label: string; size: number}>; opener: string; budgets: number[]; presets: Record<string, {depth: number; rollouts: number; action_limit: number; seed: number}>; preset_note: string };
 const names: Name[] = ['entropy', 'guesses', 'win'];
 const boardNames = [...names, 'human'] as const;
 const titles = { entropy: 'Maximum information', guesses: 'Fewest guesses on average', win: 'Highest win probability', human: 'Your guesses' };
@@ -49,6 +49,7 @@ function App() {
   const [revealed, setRevealed] = useState(false);
   const [secret, setSecret] = useState('');
   const [budget, setBudget] = useState(6);
+  const [dictionary, setDictionary] = useState('original');
   const [playing, setPlaying] = useState(false);
   const [delay, setDelay] = useState(1500);
   const [busy, setBusy] = useState(false);
@@ -78,7 +79,7 @@ function App() {
   const working = jobs.some(j => j.status === 'pending' || j.status === 'running');
   const failed = jobs.some(j => j.status === 'failed');
   const done = !!session && names.every(n => session.boards[n].solved || session.boards[n].failed);
-  const setupKey = `${opener.toLowerCase()}:${answer.toLowerCase()}`;
+  const setupKey = `${dictionary}:${opener.toLowerCase()}:${answer.toLowerCase()}`;
   const checkedSetup = validation?.key === setupKey ? validation : null;
   const setupValid = !!checkedSetup?.opener_valid && !!checkedSetup.answer_valid;
   const visibleTurnsKey = session ? `${session.id}:${names.map(name => session.boards[name].moves.length).join(',')}` : '';
@@ -102,12 +103,12 @@ function App() {
     const timer = setTimeout(async () => {
       try {
         const result = await api<{opener_valid: boolean; answer_valid: boolean}>('/api/validate-setup',
-          {opener, answer: answer || null});
+          {opener, answer: answer || null, dictionary});
         if (!cancelled) setValidation({...result, key: setupKey});
       } catch (e) { if (!cancelled) setValidationError((e as Error).message); }
     }, 200);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [opener, answer, session?.id, setupKey, validationRetry]);
+  }, [opener, answer, dictionary, session?.id, setupKey, validationRetry]);
 
   function accept(s: Session | null) {
     const previous = sessionRef.current;
@@ -224,7 +225,7 @@ function App() {
       // Do not create another stored session until known abandoned ones are released.
       await releaseAbandonedSessions();
       if (current !== epoch.current) return;
-      const s = await api<Session>('/api/sessions', {answer: answer.trim() || null, budget, preset: 'demo-100', opener});
+      const s = await api<Session>('/api/sessions', {answer: answer.trim() || null, budget, preset: 'demo-100', opener, dictionary});
       if (current !== epoch.current) {
         abandonedSessions.current.add(s.id);
         await releaseAbandonedSessions();
@@ -305,13 +306,14 @@ function App() {
       <div className="setup"><label>Hidden answer<input value={answer} onChange={e => setAnswer(e.target.value.replace(/[^a-z]/gi, '').slice(0, 5))} type="password" maxLength={5} placeholder="Random answer" autoComplete="off" disabled={!!session || busy}/></label>
         <button disabled={!!session || busy} onClick={() => setAnswer('')}>Use random</button>
         <label>Opening guess<input value={session?.opener ?? opener} onChange={e => setOpener(e.target.value.replace(/[^a-z]/gi, '').slice(0, 5).toLowerCase())} maxLength={5} autoComplete="off" spellCheck={false} disabled={!!session || busy} style={{textTransform: 'uppercase'}}/></label>
+        <label>Dictionary<select value={session?.dictionary ?? dictionary} onChange={e => setDictionary(e.target.value)} disabled={!!session || busy}>{Object.entries(config?.dictionaries || {original:{label:'Original Wordle',size:2315}}).map(([key, value]) => <option key={key} value={key}>{value.label} · {value.size.toLocaleString()}</option>)}</select></label>
         <label>Guess budget<select value={budget} onChange={e => setBudget(Number(e.target.value))} disabled={!!session || busy}>{(config?.budgets || [3,4,6]).map(n => <option key={n} value={n}>{n} guesses</option>)}</select></label>
         <label>Playback interval<select value={delay} onChange={e => setDelay(Number(e.target.value))}><option value={750}>0.75 seconds</option><option value={1500}>1.5 seconds</option><option value={3000}>3 seconds</option></select></label>
         {!session ? <button className="primary" disabled={!config || busy || !setupValid || !!validationError} onClick={() => void start()}>{busy ? 'Starting…' : 'Start comparison'}</button> : <div className="actions"><button className="primary" disabled={busy || working || failed || done || !!error} onClick={() => void next()}>Next round</button><button disabled={done || failed || !!error} onClick={() => setPlaying(!playing)}>{playing ? 'Pause' : 'Play'}</button></div>}
       </div>
       {!session && checkedSetup && !setupValid && <p className="setup-validation" role="status">{!checkedSetup.opener_valid ? 'Opening guess is not in the dictionary.' : 'Hidden answer is not in the dictionary.'}</p>}
       {!session && validationError && <div className="error" role="alert"><span>{validationError}</span><button onClick={() => {setValidation(null); setValidationRetry(n => n + 1);}}>Retry word check</button></div>}
-      <div className="console-bottom"><span>{config?.dictionary || 'Connecting to solver API…'} · Fixed opener <strong>{(session?.opener ?? opener).toUpperCase()}</strong></span><div><button className="text-button" disabled={!session} onClick={() => void reveal()}>{revealed ? 'Conceal answer' : 'Reveal answer'}</button><button className="text-button" onClick={reset}>Reset</button></div></div>
+      <div className="console-bottom"><span>{config?.dictionaries?.[session?.dictionary ?? dictionary]?.label || config?.dictionary || 'Connecting to solver API…'} · {(session?.dictionary_size ?? config?.dictionaries?.[dictionary]?.size ?? 2315).toLocaleString()} answers · Fixed opener <strong>{(session?.opener ?? opener).toUpperCase()}</strong></span><div><button className="text-button" disabled={!session} onClick={() => void reveal()}>{revealed ? 'Conceal answer' : 'Reveal answer'}</button><button className="text-button" onClick={reset}>Reset</button></div></div>
       {revealed && <p className="answer">Hidden answer: <strong>{secret.toUpperCase()}</strong></p>}
     </section>
     {(error || failed) && <div className="error" role="alert"><span>{error || jobs.find(j => j.status === 'failed')?.error}</span><button onClick={() => void retry()}>Retry</button><button onClick={reset}>Reset session</button></div>}
@@ -333,7 +335,7 @@ function App() {
           const move = board?.moves[row];
           return <div className="tile-row" key={row}>{Array.from({length: 5}, (_, col) => <div className={`tile ${move ? `color-${move.feedback[col]}` : ''}`} key={col} aria-label={move ? `${move.guess[col]}, ${['absent', 'wrong position', 'correct position'][move.feedback[col]]}` : 'Empty'}><span aria-hidden="true">{move?.guess[col].toUpperCase()}</span>{move && <small aria-hidden="true">{['−', '~', '✓'][move.feedback[col]]}</small>}</div>)}<span className="row-label">{move?.fixed_opener ? 'FIXED' : move && name !== 'human' ? `${move.planning_seconds.toFixed(2)}s` : ''}</span></div>;
         })}</div>
-        <div className="metrics"><div><span>Guess</span><strong>{board?.moves.length || 0}<small> / {session?.budget || budget}</small></strong></div><div><span>Candidates left</span><strong>{(board?.candidates ?? 2315).toLocaleString()}</strong></div></div>
+        <div className="metrics"><div><span>Guess</span><strong>{board?.moves.length || 0}<small> / {session?.budget || budget}</small></strong></div><div><span>Candidates left</span><strong>{(board?.candidates ?? session?.dictionary_size ?? config?.dictionaries?.[dictionary]?.size ?? 2315).toLocaleString()}</strong></div></div>
         {name === 'human' ? <div className="human-controls">
           <form onSubmit={event => void submitHuman(event)}>
             <label htmlFor="human-guess">Your next guess</label>
