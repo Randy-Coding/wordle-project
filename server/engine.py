@@ -15,7 +15,7 @@ STRATEGIES = {
     'win': 'Highest win probability',
 }
 PRESETS = {'demo-10': dict(depth=1, rollouts=10, action_limit=100, seed=0),
-           'demo-100': dict(depth=1, rollouts=100, action_limit=100, seed=879)}
+           'demo-100': dict(depth=1, rollouts=100, action_limit=100, seed=565)}
 # Keep the existing API key for frontend/session compatibility.
 UNITS = {'entropy': 'estimated information + completion score', 'guesses': 'estimated guesses to solve',
          'win': 'estimated success probability'}

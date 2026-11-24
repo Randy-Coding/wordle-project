@@ -17,9 +17,10 @@ def main():
     parser.add_argument('--information',type=Path,
         default=Path('output/planned_information_v2/followup_100'))
     parser.add_argument('--output',type=Path,default=Path('output/saved_personality'))
+    parser.add_argument('--size',type=int,choices=(2315,12972),default=2315)
     args=parser.parse_args()
     manifest=json.loads((args.base/'manifest.json').read_text(encoding='utf-8'))
-    condition='L5_N2315_B6'
+    condition=f'L5_N{args.size}_B6'
     spec=manifest['conditions'][condition]
     candidates_initial=tuple(spec['words'])
     rows=[]
