@@ -6,12 +6,14 @@ import argparse
 import csv
 import html
 import json
+import sys
 from collections import defaultdict
 from pathlib import Path
 from statistics import mean
+from itertools import combinations, chain
 
-NAMES = {'entropy': 'Information', 'guesses': 'Fewest guesses', 'win': 'Win probability'}
-COLORS = {'entropy': '#287ca1', 'guesses': '#9467a2', 'win': '#24865c'}
+BASE_NAMES = {'entropy': 'Greedy information', 'guesses': 'Fewest guesses', 'win': 'Win probability'}
+COLORS = {'entropy': '#287ca1', 'guesses': '#9467a2', 'win': '#24865c', 'information': '#c87924'}
 
 
 def number(row, key):
@@ -29,10 +31,16 @@ def read_summary(path):
 
 
 def main():
+    if '--full-gallery' not in sys.argv:
+        from .presentation_visuals import main as presentation_main
+        return presentation_main()
+    sys.argv.remove('--full-gallery')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--budget-data', type=Path, default=Path('output/followup_100'))
     parser.add_argument('--length-data', type=Path, default=Path('output/lengths_100'))
     parser.add_argument('--tricky-data', type=Path, default=Path('output/tricky_words'))
+    parser.add_argument('--planned-data', type=Path, default=Path('output/planned_information'))
+    parser.add_argument('--without-planned', action='store_true', help='Show only the three original approaches')
     parser.add_argument('--output', type=Path, default=Path('output/gallery'))
     parser.add_argument('--examples', nargs='+', default=['foyer', 'caulk', 'piney', 'trove'])
     args = parser.parse_args()
@@ -46,14 +54,20 @@ def main():
     plt.rcParams.update({'font.size': 10, 'axes.spines.top': False,
                          'axes.spines.right': False, 'svg.fonttype': 'none'})
     args.output.mkdir(parents=True, exist_ok=True)
-    cards, warnings, sources = [], [], {}
+    cards, warnings, sources, extra_folders = [], [], {}, {}
+    NAMES = dict(BASE_NAMES)
+    if not args.without_planned:
+        NAMES['information'] = 'Planned information v1'
+        warnings.append('Planned information v1 uses the earlier information-only objective. '
+                        'It does not include the completion reward in the corrected version currently being evaluated.')
 
     def save(fig, group, slug, title, explanation):
         folder = args.output/group
         folder.mkdir(exist_ok=True)
         fig.suptitle(title, fontsize=14)
         fig.text(.01, .012, 'Shared fixed opener; planner depth 1, 100 rollouts, 100-action mixture. '
-                 'Entropy timing reused where labeled.', fontsize=7)
+                 'Greedy timing reused where labeled.' +
+                 (' Planned information = earlier v1 objective.' if 'information' in NAMES else ''), fontsize=7)
         fig.tight_layout(rect=(0, .05, 1, .94))
         stem = folder/slug
         fig.savefig(stem.with_suffix('.png'), dpi=180)
@@ -72,7 +86,24 @@ def main():
             raise ValueError(f'{folder} is not a 100-rollout run; refusing to silently mix configurations')
         if manifest['settings'].get('depth') != 1 or manifest['settings'].get('action_limit') != 100:
             raise ValueError(f'{folder} has different depth/action settings than the gallery labels')
-        sources[label] = (folder, read_summary(folder/'summary.csv'), manifest)
+        rows = read_summary(folder/'summary.csv')
+        if not args.without_planned:
+            planned = args.planned_data / {'budgets': 'followup_100', 'lengths': 'lengths_100', 'tricky': 'tricky_words'}[label]
+            if not (planned/'summary.csv').exists():
+                warnings.append(f'Missing planned-information results for {label}; comparison skipped: {planned}')
+                continue
+            planned_manifest = json.loads((planned/'manifest.json').read_text(encoding='utf-8'))
+            if planned_manifest.get('objective_version', 1) != 1:
+                raise ValueError('This gallery labels planned information as v1; use the saved v1 results here')
+            for key in ('depth', 'rollouts', 'action_limit'):
+                if planned_manifest['settings'].get(key) != manifest['settings'].get(key):
+                    raise ValueError(f'{planned}: mismatched {key}')
+            for condition, specification in manifest['conditions'].items():
+                if planned_manifest['conditions'].get(condition) != specification:
+                    raise ValueError(f'{planned}: mismatched condition {condition}')
+            rows += read_summary(planned/'summary.csv')
+            extra_folders[label] = planned
+        sources[label] = (folder, rows, manifest)
 
     # Summary-based figures: independently complete conditions are required.
     for label, (folder, rows, manifest) in sources.items():
@@ -90,7 +121,7 @@ def main():
         export = args.output/f'{label}_summary.csv'
         if rows:
             with export.open('w', newline='', encoding='utf-8') as stream:
-                writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                writer = csv.DictWriter(stream, fieldnames=list(dict.fromkeys(key for row in rows for key in row)))
                 writer.writeheader()
                 writer.writerows(complete)
         for condition in sorted({r['condition'] for r in complete}):
@@ -106,15 +137,16 @@ def main():
             save(fig, 'race_curves', f'{label}_{condition}', f'Race to solve: {condition}',
                  f'{group[0]["games"]} matched answers. Each strategy plans for the displayed budget; curves from different budgets are different policies.')
             fig, ax = plt.subplots(figsize=(7,4))
-            bottom = [0.,0.,0.]
+            bottom = [0.] * len(group)
             cmap = plt.get_cmap('viridis')
             for i in range(1,budget+1):
                 heights = [100*json.loads(r['successful_guess_counts']).get(str(i),0)/r['games'] for r in group]
-                ax.bar(range(3), heights, bottom=bottom, color=cmap(i/(budget+1)), label=f'{i} guesses')
+                ax.bar(range(len(group)), heights, bottom=bottom, color=cmap(i/(budget+1)), label=f'{i} guesses')
                 bottom = [a+b for a,b in zip(bottom,heights)]
-            ax.bar(range(3), [100-number(r,'solve_rate')*100 for r in group], bottom=bottom,
+            ax.bar(range(len(group)), [100-number(r,'solve_rate')*100 for r in group], bottom=bottom,
                    color='#d45b55', hatch='//', label='Failed')
-            ax.set(xticks=range(3), xticklabels=[NAMES[r['solver']] for r in group], ylabel='Games (%)', ylim=(0,100))
+            ax.set(xticks=range(len(group)), xticklabels=[NAMES[r['solver']] for r in group], ylabel='Games (%)', ylim=(0,100))
+            ax.tick_params(axis='x', labelrotation=15, labelsize=8)
             ax.legend(bbox_to_anchor=(1.01,1), loc='upper left')
             save(fig, 'distributions', f'{label}_{condition}', f'Guess distribution: {condition}',
                  'Failures remain visible; they are not assigned an invented successful guess count.')
@@ -170,7 +202,8 @@ def main():
         approved = {r['condition'] for r in rows}
         games = defaultdict(dict)
         examples = defaultdict(dict)
-        for index,path in enumerate(sorted((folder/'games').glob('*.json'))):
+        record_folders = [folder] + ([extra_folders[label]] if label in extra_folders else [])
+        for index,path in enumerate(chain.from_iterable(sorted((item/'games').glob('*.json')) for item in record_folders)):
             game = json.loads(path.read_text(encoding='utf-8'))
             if game['condition'] not in approved: continue
             key = (game['condition'],game['answer'],game.get('repeat',0))
@@ -184,7 +217,8 @@ def main():
         pair_rows=[]
         for condition in conditions:
             matched=[(key[1],value) for key,value in games.items() if key[0]==condition and set(value)==set(NAMES)]
-            for left,right in [('entropy','guesses'),('entropy','win'),('guesses','win')]:
+            pairs = list(combinations(NAMES, 2))
+            for left,right in pairs:
                 a_only=sum(g[left]['solved'] and not g[right]['solved'] for _,g in matched)
                 b_only=sum(g[right]['solved'] and not g[left]['solved'] for _,g in matched)
                 both=sum(g[left]['solved'] and g[right]['solved'] for _,g in matched)
@@ -196,7 +230,8 @@ def main():
             runtime_values=[[max(g[s]['seconds'],1e-6) for _,g in matched] for s in NAMES]
             boxes=ax.boxplot(runtime_values,patch_artist=True,showfliers=False)
             for box,solver in zip(boxes['boxes'],NAMES): box.set_facecolor(COLORS[solver])
-            ax.set(xticks=[1,2,3],xticklabels=list(NAMES.values()),yscale='log',ylabel='Planning seconds / game (log scale)')
+            ax.set(xticks=range(1,len(NAMES)+1),xticklabels=list(NAMES.values()),yscale='log',ylabel='Planning seconds / game (log scale)')
+            ax.tick_params(axis='x', labelrotation=15, labelsize=8)
             save(fig,'runtime_distributions',f'{label}_{condition}',f'Runtime distribution: {condition}',
                  'Box = middle 50%; line = median; whiskers use 1.5 IQR. Outliers hidden for legibility, not removed from data. Times below one microsecond plotted at that floor.')
             table_rows=[]
@@ -210,8 +245,8 @@ def main():
             table.auto_set_font_size(False);table.set_fontsize(10);table.scale(1,1.8)
             save(fig,'summary_tables',f'{label}_{condition}',f'Outcome summary: {condition}',
                  'Best/worst and mean are among successful games only. Failures are separate; this table does not assign them a successful completion count.')
-            fig,axes=plt.subplots(1,3,figsize=(12,4))
-            for ax,pair in zip(axes,pair_rows[-3:]):
+            fig,axes=plt.subplots((len(pairs)+2)//3,3,figsize=(12,4*((len(pairs)+2)//3)), squeeze=False)
+            for ax,pair in zip(axes.flat,pair_rows[-len(pairs):]):
                 ax.bar(['Left only','Both','Right only','Neither'],[pair['left_only'],pair['both'],pair['right_only'],pair['neither']],
                        color=[COLORS[pair['left']],'#9aabb5',COLORS[pair['right']],'#d45b55'])
                 ax.set_title(f'{NAMES[pair["left"]]} vs\n{NAMES[pair["right"]]}',fontsize=10)
@@ -227,7 +262,8 @@ def main():
                 colors=[plt.get_cmap('YlGnBu')(i/(budget+1)) for i in range(budget+1)]+['#d45b55']
                 cmap=ListedColormap(colors)
                 ax.imshow(matrix,cmap=cmap,norm=BoundaryNorm([i-.5 for i in range(budget+3)],cmap.N),aspect='auto')
-                ax.set(xticks=range(3),xticklabels=list(NAMES.values()),yticks=range(len(matched)),yticklabels=[a.upper() for a,_ in matched])
+                ax.set(xticks=range(len(NAMES)),xticklabels=list(NAMES.values()),yticks=range(len(matched)),yticklabels=[a.upper() for a,_ in matched])
+                ax.tick_params(axis='x', labelrotation=20, labelsize=8)
                 for i,row in enumerate(matrix):
                     for j,v in enumerate(row): ax.text(j,i,'F' if v>budget else str(v),ha='center',va='center',fontsize=8)
                 save(fig,'tricky_words',condition,f'Tricky-word outcomes: budget {budget}',
@@ -282,7 +318,7 @@ def main():
     for card in cards: sections[card['group']].append(card)
     parts=['<!doctype html><html><head><meta charset="utf-8"><title>Wordle research gallery</title>',
            '<style>body{font:16px system-ui;background:#eef2f5;color:#192e3b;max-width:1400px;margin:auto;padding:28px}nav a{margin:8px}section{margin:36px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(390px,1fr));gap:20px}article{background:white;padding:18px;border-radius:10px}img{width:100%;height:310px;object-fit:contain}p{line-height:1.5}a{color:#12668b}</style></head><body>',
-           '<h1>Wordle research visual gallery</h1><p>Three approaches; game-condition comparisons. PNG and editable SVG exports. '
+           '<h1>Wordle research visual gallery</h1><p>Saved-result approach comparisons. PNG and editable SVG exports. '
            'Successful-only averages exclude losses; timing provenance differs for reused entropy. Charts are descriptive, not significance tests.</p>']
     for warning in warnings: parts.append(f'<p><strong>Notice:</strong> {html.escape(warning)}</p>')
     parts.append('<nav>'+''.join(f'<a href="#{group}">{html.escape(group.replace("_"," "))}</a>' for group in sections)+'</nav>')

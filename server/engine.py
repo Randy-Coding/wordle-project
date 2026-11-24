@@ -14,7 +14,8 @@ STRATEGIES = {
     'guesses': 'Fewest guesses on average',
     'win': 'Highest win probability',
 }
-PRESETS = {'demo-10': dict(depth=1, rollouts=10, action_limit=100, seed=0)}
+PRESETS = {'demo-10': dict(depth=1, rollouts=10, action_limit=100, seed=0),
+           'demo-100': dict(depth=1, rollouts=100, action_limit=100, seed=879)}
 # Keep the existing API key for frontend/session compatibility.
 UNITS = {'entropy': 'estimated information + completion score', 'guesses': 'estimated guesses to solve',
          'win': 'estimated success probability'}
@@ -82,7 +83,7 @@ class Engine:
         session['touched'] = monotonic()
         return session
 
-    def create(self, answer=None, budget=6, preset='demo-10', opener='stare'):
+    def create(self, answer=None, budget=6, preset='demo-100', opener='stare'):
         with self.lock:
             self._clean()
             if len(self.sessions) >= self.max_sessions:

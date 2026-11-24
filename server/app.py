@@ -125,7 +125,7 @@ class SessionInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     answer: str | None = Field(default=None, min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
     budget: int = Field(default=6, strict=True)
-    preset: str = Field(default='demo-10', max_length=32)
+    preset: str = Field(default='demo-100', max_length=32)
     opener: str = Field(default='stare', min_length=5, max_length=5, pattern=r'^[a-zA-Z]{5}$')
 
 

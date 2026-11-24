@@ -224,7 +224,7 @@ function App() {
       // Do not create another stored session until known abandoned ones are released.
       await releaseAbandonedSessions();
       if (current !== epoch.current) return;
-      const s = await api<Session>('/api/sessions', {answer: answer.trim() || null, budget, preset: 'demo-10', opener});
+      const s = await api<Session>('/api/sessions', {answer: answer.trim() || null, budget, preset: 'demo-100', opener});
       if (current !== epoch.current) {
         abandonedSessions.current.add(s.id);
         await releaseAbandonedSessions();
