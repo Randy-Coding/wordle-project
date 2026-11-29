@@ -38,6 +38,69 @@ async function deleteSession(id: string): Promise<void> {
   if (!response.ok && response.status !== 404) throw new Error('Could not release the old session. Retry before starting another comparison.');
 }
 
+function SiteHeader({page}: {page: 'demo' | 'about'}) {
+  return <header>
+    <a className="brand" href="#demo"><span className="brand-icon">W</span> WORDLE LAB</a>
+    <nav aria-label="Primary navigation">
+      <a className={page === 'demo' ? 'active' : ''} href="#demo">Demo</a>
+      <a className={page === 'about' ? 'active' : ''} href="#about">About</a>
+    </nav>
+  </header>;
+}
+
+function About() {
+  return <div className="about">
+    <section className="about-hero">
+      <p className="eyebrow">CSE 352 EXTRA-CREDIT PROJECT</p>
+      <h1>What makes a robot good at Wordle?</h1>
+      <p className="about-lede">To answer this I designed three algorithms that tackled Wordle with different philosophies.</p>
+      <a className="about-cta" href="#demo">Try the comparison</a>
+    </section>
+
+    <section className="about-section">
+      <div className="section-heading"><p className="eyebrow">THREE OBJECTIVES</p><h2>The three approaches</h2></div>
+      <div className="strategy-list">
+        <article><span className="strategy-number">01</span><h3>Maximum information</h3><p>Uses Shannon entropy to measure uncertainty. It generally attempts to choose guesses that split the remaining answers evenly amongst the largest number of groups.</p></article>
+        <article><span className="strategy-number">02</span><h3>Fewest guesses</h3><p>Estimates the total number of guesses needed to reach the answer and chooses the guess that returns the smallest number.</p></article>
+        <article><span className="strategy-number">03</span><h3>Highest win probability</h3><p>Counts the fraction of simulated continuations solved within the remaining budget. It chooses the guess with the highest estimated success rate.</p></article>
+      </div>
+    </section>
+
+    <section className="about-section search-section">
+      <div className="section-heading"><p className="eyebrow">SEARCH FORMULATION</p><h2>Wordle as a search tree</h2><p>The tree alternates between decisions, where the solver chooses a word, and chance outcomes, where Wordle returns a feedback pattern.</p></div>
+      <dl className="search-grid">
+        <div><dt>State</dt><dd>The remaining compatible answers and guesses left.</dd></div>
+        <div><dt>State space</dt><dd>Every situation reachable as feedback removes possible answers.</dd></div>
+        <div><dt>Actions</dt><dd>Up to 100 sampled legal guesses, split between possible answers and other useful words.</dd></div>
+        <div><dt>Transition</dt><dd>Apply the feedback, remove incompatible answers, and consume one guess.</dd></div>
+        <div><dt>Goal</dt><dd>Submit the hidden answer before the guess budget runs out.</dd></div>
+        <div><dt>Branching</dt><dd>Up to 100 decisions and 3<sup>5</sup> = 243 theoretical feedback patterns for a five-letter word.</dd></div>
+      </dl>
+    </section>
+
+    <section className="about-section process-section">
+      <div className="section-heading"><p className="eyebrow">EXPECTIMAX + MONTE CARLO</p><h2>How expectimax and Monte Carlo evaluate options</h2></div>
+      <ol className="process-list">
+        <li><strong>Choose a possible guess.</strong><span>Compare it with every remaining answer and group answers by the exact Wordle feedback they produce.</span></li>
+        <li><strong>Estimate each outcome.</strong><span>The number of answers in a feedback group determines that outcome’s probability.</span></li>
+        <li><strong>Run Monte Carlo rollouts.</strong><span>At unfinished states, run 100 continuations with a hidden answer sampled uniformly from the compatible words.</span></li>
+        <li><strong>Score the decision.</strong><span>Average the outcomes using the selected objective: information gained, guesses required, or wins within budget.</span></li>
+      </ol>
+      <aside className="uncertainty-note"><strong>Where the uncertainty comes from</strong><p>The solver does not know which compatible word is hidden. Monte Carlo rollouts explicitly sample that uncertainty, while fixed random seeds keep experiments reproducible.</p></aside>
+    </section>
+
+    <section className="about-section results-section">
+      <div className="section-heading"><p className="eyebrow">EXPERIMENTS</p><h2>Results</h2></div>
+      <div className="results-copy"><p>I also compared the expectimax information algorithm with a greedy implementation. The greedy approach evaluates the entire dictionary for each word, guaranteeing it finds the best possible next word. Expectimax instead runs simulations on a random sampling of the dictionary. The greedy approach generally outperformed expectimax, but the difference was small and came with a trade-off of much higher computation time.</p><p>With the standard dictionary and six guesses, all three planners solve nearly every game. Their objectives become easier to see when the dictionary grows or the budget tightens. The win planner has a higher win rate and the fewest-guesses planner has the lowest mean guesses throughout, though the differences shrink as the algorithms get more attempts.</p></div>
+      <div className="result-figures">
+        <figure><img src="/about/greedy-vs-planned.png" alt="Comparison of greedy entropy and planned information performance and computation time"/><figcaption>Greedy entropy versus planned information</figcaption></figure>
+        <figure><img src="/about/guess-budget.png" alt="Heatmap comparing the three planners as the guess budget changes"/><figcaption>Strategy rankings as the guess budget changes</figcaption></figure>
+      </div>
+    </section>
+
+  </div>;
+}
+
 function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -299,9 +362,8 @@ function App() {
     }
     finally { if (current === epoch.current) { humanSubmitting.current = false; setHumanBusy(false); } }
   }
-  return <main>
-    <header><a className="brand" href="./"><span className="brand-icon">W</span> WORDLE LAB</a></header>
-    <section className="intro"><h1>Wordle Strategy Comparison</h1></section>
+  return <>
+    <section className="intro demo-intro"><h1>Wordle Strategy Comparison</h1><a className="about-prompt" href="#about">Check out the About page</a></section>
     <section className="console" aria-label="Demo controls">
       <div className="setup"><label>Hidden answer<input value={answer} onChange={e => setAnswer(e.target.value.replace(/[^a-z]/gi, '').slice(0, 5))} type="password" maxLength={5} placeholder="Random answer" autoComplete="off" disabled={!!session || busy}/></label>
         <button disabled={!!session || busy} onClick={() => setAnswer('')}>Use random</button>
@@ -349,6 +411,18 @@ function App() {
         </>}
       </article>;
     })}</section>
-  </main>;
+  </>;
 }
-createRoot(document.getElementById('root')!).render(<App/>);
+
+function Root() {
+  const readPage = () => window.location.hash === '#about' ? 'about' as const : 'demo' as const;
+  const [page, setPage] = useState<'demo' | 'about'>(readPage);
+  useEffect(() => {
+    const updatePage = () => { setPage(readPage()); window.scrollTo({top: 0, behavior: 'smooth'}); };
+    window.addEventListener('hashchange', updatePage);
+    return () => window.removeEventListener('hashchange', updatePage);
+  }, []);
+  return <main><SiteHeader page={page}/>{page === 'about' ? <About/> : <App/>}</main>;
+}
+
+createRoot(document.getElementById('root')!).render(<Root/>);

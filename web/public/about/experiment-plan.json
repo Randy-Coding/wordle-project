@@ -1,0 +1,12 @@
+{
+  "conditions": [
+    {"length": 5, "size": 2315, "budget": 6, "dictionary": "wordle_resources/wordle_repo/math/data/shared/words/mystery.txt", "opener": "stare"},
+    {"length": 5, "size": 5000, "budget": 6, "dictionary": "wordle_resources/wordle_repo/math/data/shared/words/guess.txt", "base_dictionary": "wordle_resources/wordle_repo/math/data/shared/words/mystery.txt", "opener": "stare"},
+    {"length": 5, "size": 12972, "budget": 6, "dictionary": "wordle_resources/wordle_repo/math/data/shared/words/guess.txt", "base_dictionary": "wordle_resources/wordle_repo/math/data/shared/words/mystery.txt", "opener": "stare"},
+    {"length": 4, "size": 2315, "budget": 6, "dictionary": "wordle_resources/wordle_repo/math/data/shared/words/hello/len4/mystery.txt", "opener": "rate"},
+    {"length": 6, "size": 2315, "budget": 6, "dictionary": "wordle_resources/wordle_repo/math/data/shared/words/hello/len6/mystery.txt", "opener": "retain"},
+    {"length": 8, "size": 2315, "budget": 6, "dictionary": "wordle_resources/wordle_repo/math/data/shared/words/hello/len8/mystery.txt", "opener": "reaction"},
+    {"length": 5, "size": 2315, "budget": 4, "dictionary": "wordle_resources/wordle_repo/math/data/shared/words/mystery.txt", "opener": "stare"},
+    {"length": 5, "size": 2315, "budget": 8, "dictionary": "wordle_resources/wordle_repo/math/data/shared/words/mystery.txt", "opener": "stare"}
+  ]
+}
