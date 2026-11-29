@@ -67,7 +67,7 @@ function About() {
     </section>
 
     <section className="about-section search-section">
-      <div className="section-heading"><p className="eyebrow">SEARCH FORMULATION</p><h2>Wordle as a search tree</h2><p>The tree alternates between decisions, where the solver chooses a word, and chance outcomes, where Wordle returns a feedback pattern.</p></div>
+      <div className="section-heading"><p className="eyebrow">SEARCH FORMULATION</p><h2>Wordle as a search tree</h2><p>The tree alternates between decision nodes where the solver chooses a word and chance nodes where Wordle returns a feedback pattern.</p></div>
       <dl className="search-grid">
         <div><dt>State</dt><dd>The remaining compatible answers and guesses left.</dd></div>
         <div><dt>State space</dt><dd>Every situation reachable as feedback removes possible answers.</dd></div>
@@ -91,10 +91,9 @@ function About() {
 
     <section className="about-section results-section">
       <div className="section-heading"><p className="eyebrow">EXPERIMENTS</p><h2>Results</h2></div>
-      <div className="results-copy"><p>I also compared the expectimax information algorithm with a greedy implementation. The greedy approach evaluates the entire dictionary for each word, guaranteeing it finds the best possible next word. Expectimax instead runs simulations on a random sampling of the dictionary. The greedy approach generally outperformed expectimax, but the difference was small and came with a trade-off of much higher computation time.</p><p>With the standard dictionary and six guesses, all three planners solve nearly every game. Their objectives become easier to see when the dictionary grows or the budget tightens. The win planner has a higher win rate and the fewest-guesses planner has the lowest mean guesses throughout, though the differences shrink as the algorithms get more attempts.</p></div>
-      <div className="result-figures">
-        <figure><img src="/about/greedy-vs-planned.png" alt="Comparison of greedy entropy and planned information performance and computation time"/><figcaption>Greedy entropy versus planned information</figcaption></figure>
-        <figure><img src="/about/guess-budget.png" alt="Heatmap comparing the three planners as the guess budget changes"/><figcaption>Strategy rankings as the guess budget changes</figcaption></figure>
+      <div className="result-pairs">
+        <article><p>I also compared the expectimax information algorithm with a greedy implementation. The greedy approach evaluates the entire dictionary for each word, guaranteeing it finds the best possible next word. Expectimax instead runs simulations on a random sampling of the dictionary. The greedy approach generally outperformed expectimax, but the difference was small and came with a trade-off of much higher computation time.</p><figure><img src="/about/greedy-vs-planned.png" alt="Comparison of greedy entropy and planned information performance and computation time"/><figcaption>Greedy entropy versus planned information</figcaption></figure></article>
+        <article><p>With the standard dictionary and six guesses, all three planners solve nearly every game. Their objectives become easier to see when the dictionary grows or the budget tightens. The win planner has a higher win rate and the fewest-guesses planner has the lowest mean guesses throughout, though the differences shrink as the algorithms get more attempts.</p><figure><img src="/about/guess-budget.png" alt="Heatmap comparing the three planners as the guess budget changes"/><figcaption>Strategy rankings as the guess budget changes</figcaption></figure></article>
       </div>
     </section>
 
